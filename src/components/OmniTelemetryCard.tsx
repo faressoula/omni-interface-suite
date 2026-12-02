@@ -35,6 +35,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
   const [commandDraft, setCommandDraft] = useState<string>(initialRecord.proposedCommand);
   const [blastAckToken, setBlastAckToken] = useState<string>('');
   const [editing, setEditing] = useState<boolean>(false);
+  const [shakeLock, setShakeLock] = useState<boolean>(false);
 
   const density = compareStandardMode
     ? 'compact'
@@ -72,7 +73,16 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
     });
   };
 
+  const triggerLockShake = () => {
+    setShakeLock(false);
+    requestAnimationFrame(() => setShakeLock(true));
+  };
+
   const handleApprove = () => {
+    if (!hasAckedBlast) {
+      triggerLockShake();
+      return;
+    }
     const next = transitionRecord(record, { type: 'APPROVE_AS_IS', sessionId });
     setRecord(next);
     setEditing(false);
@@ -93,18 +103,27 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
   };
 
   const handleHandoff = () => {
-    const target: PlatformSurface = surface === 'mobile' ? 'desktop' : 'desktop';
     const next = transitionRecord(record, {
       type: 'HANDOFF_SURFACE',
-      targetSurface: target,
+      targetSurface: 'desktop',
       sessionId: `${sessionId} -> desktop-ops-01`,
     });
     setRecord(next);
     onEscalateSurface?.(next);
   };
 
+  const cardClasses = [
+    'omni-card-animate',
+    isLowConfidence ? 'omni-lockout-pulse' : '',
+    shakeLock ? 'omni-shake' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <article
+      className={cardClasses}
+      onAnimationEnd={() => setShakeLock(false)}
       style={{
         backgroundColor: '#1d1d1f',
         border: `1px solid ${borderColorByState}`,
@@ -113,7 +132,6 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
         display: 'flex',
         flexDirection: 'column',
         gap: density === 'expanded' ? '18px' : '12px',
-        transition: 'padding 180ms ease, gap 180ms ease, border-color 180ms ease',
       }}
     >
       {/* Header Row */}
@@ -139,6 +157,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               ? 'rgba(245, 158, 11, 0.16)'
               : 'rgba(112, 170, 179, 0.14)',
             color: isLowConfidence ? '#fbbf24' : '#70AAB3',
+            transition: 'background-color 180ms ease, color 180ms ease',
           }}
         >
           {Math.round(record.confidenceScore * 100)}% certainty • {record.state}
@@ -172,9 +191,10 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
         {record.proposedCommand}
       </pre>
 
-      {/* Uncertainty Rationale (Expanded or Medium in Omni mode) */}
+      {/* Uncertainty Rationale */}
       {!compareStandardMode && (isLowConfidence || isMediumConfidence) && (
         <div
+          className="omni-audit-enter"
           style={{
             padding: '10px 12px',
             borderRadius: '8px',
@@ -197,6 +217,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
       {/* Low-Confidence Guardrail Lockout (Desktop/Tablet) */}
       {!isMobileDrawer && isLowConfidence && (
         <div
+          className="omni-audit-enter"
           style={{
             padding: '12px',
             borderRadius: '8px',
@@ -237,7 +258,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
 
       {/* Command Patch Editor */}
       {!isMobileDrawer && editing && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="omni-audit-enter" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <textarea
             rows={2}
             value={commandDraft}
@@ -288,7 +309,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
         </div>
       )}
 
-      {/* Action Bar: Adapts to Mobile Triage Drawer vs. Desktop/Tablet */}
+      {/* Action Bar */}
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
         {isMobileDrawer && isLowConfidence ? (
           <button
@@ -303,6 +324,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               fontWeight: 600,
               fontSize: '13px',
               cursor: 'pointer',
+              transition: 'transform 140ms ease, background-color 180ms ease',
             }}
           >
             Mobile Guardrail: Lock &amp; Escalate to Desktop Inspector
@@ -311,7 +333,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
           <>
             <button
               onClick={handleApprove}
-              disabled={!hasAckedBlast || record.state === 'conflict_resolved'}
+              aria-disabled={!hasAckedBlast || record.state === 'conflict_resolved'}
               style={{
                 padding: '8px 14px',
                 borderRadius: '8px',
@@ -330,10 +352,8 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
                     : '#6e6e73',
                 fontWeight: 600,
                 fontSize: '13px',
-                cursor:
-                  !hasAckedBlast || record.state === 'conflict_resolved'
-                    ? 'not-allowed'
-                    : 'pointer',
+                cursor: record.state === 'conflict_resolved' ? 'default' : 'pointer',
+                transition: 'transform 140ms ease, background-color 180ms ease, color 180ms ease',
               }}
             >
               {record.state === 'conflict_resolved'
@@ -357,6 +377,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
                   color: '#f5f5f7',
                   fontSize: '13px',
                   cursor: 'pointer',
+                  transition: 'transform 140ms ease, border-color 180ms ease',
                 }}
               >
                 Edit Command

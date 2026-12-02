@@ -178,6 +178,7 @@ export default function App() {
               fontFamily: 'var(--omni-font-mono)',
               fontSize: '12px',
               cursor: 'pointer',
+              transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
             }}
           >
             Omni Adaptive
@@ -194,6 +195,7 @@ export default function App() {
               fontFamily: 'var(--omni-font-mono)',
               fontSize: '12px',
               cursor: 'pointer',
+              transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
             }}
           >
             Standard UI (Static)
@@ -244,6 +246,7 @@ export default function App() {
                   fontWeight: 600,
                   cursor: 'pointer',
                   textTransform: 'capitalize',
+                  transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
                 }}
               >
                 {item}
@@ -285,7 +288,7 @@ export default function App() {
         style={{
           maxWidth: SURFACE_WIDTHS[surface],
           margin: '0 auto',
-          transition: 'max-width 220ms ease',
+          transition: 'max-width 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         <div
@@ -294,6 +297,7 @@ export default function App() {
             gridTemplateColumns,
             gap: '16px',
             alignItems: 'start',
+            transition: 'grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           {/* Pane 1: Live Queue */}
@@ -334,6 +338,7 @@ export default function App() {
                     backgroundColor: selected ? 'rgba(112, 170, 179, 0.12)' : '#111214',
                     color: '#f5f5f7',
                     cursor: 'pointer',
+                    transition: 'background-color 160ms ease, border-color 160ms ease',
                   }}
                 >
                   <div
@@ -373,6 +378,7 @@ export default function App() {
           {/* Pane 3: Audit & State Telemetry (Desktop) */}
           {surface === 'desktop' && (
             <aside
+              className="omni-audit-enter"
               style={{
                 backgroundColor: '#1d1d1f',
                 border: '1px solid rgba(255,255,255,0.08)',
@@ -396,6 +402,7 @@ export default function App() {
                 auditLog.map((entry) => (
                   <div
                     key={entry.id}
+                    className="omni-audit-enter"
                     style={{
                       padding: '8px 10px',
                       borderRadius: '8px',
