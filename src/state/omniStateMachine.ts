@@ -1,3 +1,14 @@
+export type PlatformSurface = 'desktop' | 'tablet' | 'mobile';
+
+export type InferenceState =
+  | 'idle'
+  | 'streaming'
+  | 'low_confidence'
+  | 'human_override'
+  | 'conflict_resolved';
+
+export type SpatialDensityMode = 'compact' | 'balanced' | 'expanded';
+
 export interface TelemetryRecord {
   id: string;
   runId: string;
