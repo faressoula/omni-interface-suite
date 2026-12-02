@@ -8,12 +8,14 @@ import {
 import {
   generateCssVariables,
   generateHandoffSpec,
+  generateTokenDiff,
   generateW3cTokenJson,
   resolveTokenSet,
+  validateTokenSet,
 } from './state/tokenGenerator';
 import { OmniTelemetryCard } from './components/OmniTelemetryCard';
 
-type GeneratorTab = 'css' | 'w3c' | 'handoff';
+type GeneratorTab = 'css' | 'w3c' | 'diff' | 'handoff';
 
 const SURFACE_WIDTHS: Record<PlatformSurface, string> = {
   desktop: '100%',
@@ -44,7 +46,7 @@ const INITIAL_MODULES: TelemetryRecord[] = [
     taskTitle: 'Multi-Model Comparison Table & Thermal/Capacity Specs',
     proposedCommand: 'columns=4; sticky-first-col=true; collapse-rows-mobile=true;',
     blastRadius: 'comparison-module (12 spec rows • horizontal scroll risk on <420px)',
-    uncertaintyReason: '8-column comparison table compresses cell labels below 12px on 390px mobile.',
+    uncertaintyReason: 'Multi-column comparison table compresses cell labels on 390px mobile.',
     latencyMs: 340,
     confidenceScore: 0.62,
     state: 'low_confidence',
@@ -66,6 +68,21 @@ const INITIAL_MODULES: TelemetryRecord[] = [
     activeSurface: 'desktop',
     lockedBySession: null,
     updatedAt: '2026-12-01T20:18:00.000Z',
+  },
+  {
+    id: 'mod-04',
+    runId: 'email_invite_01',
+    agentName: 'mjml-block-planner',
+    taskTitle: 'Event Invitation & Feature Highlight Email Block',
+    proposedCommand: 'mj-section stack-mobile=true; cta-full-width-mobile=true; padding=20px;',
+    blastRadius: 'email-campaign-block (desktop 600px + mobile client stack)',
+    uncertaintyReason: 'Two-column feature row stacks cleanly on mobile; verify CTA contrast & spacing.',
+    latencyMs: 210,
+    confidenceScore: 0.88,
+    state: 'idle',
+    activeSurface: 'desktop',
+    lockedBySession: null,
+    updatedAt: '2026-12-01T20:22:00.000Z',
   },
 ];
 
@@ -97,13 +114,17 @@ export default function App() {
     activeRecord.confidenceScore
   );
   const resolvedTokens = resolveTokenSet(surface, activeDensity);
+  const baselineTokens = resolveTokenSet('mobile', 'compact');
+  const guardrailIssues = validateTokenSet(activeRecord, resolvedTokens);
 
   const generatedOutput =
     generatorTab === 'css'
       ? generateCssVariables(resolvedTokens)
       : generatorTab === 'w3c'
       ? generateW3cTokenJson(resolvedTokens)
-      : generateHandoffSpec(activeRecord, resolvedTokens);
+      : generatorTab === 'diff'
+      ? generateTokenDiff(baselineTokens, resolvedTokens)
+      : generateHandoffSpec(activeRecord, resolvedTokens, guardrailIssues);
 
   const handleSelectItem = (item: TelemetryRecord) => {
     setSelectedId(item.id);
@@ -132,7 +153,7 @@ export default function App() {
   };
 
   const handleDownloadOutput = () => {
-    const ext = generatorTab === 'css' ? 'css' : 'json';
+    const ext = generatorTab === 'css' ? 'css' : generatorTab === 'diff' ? 'txt' : 'json';
     const blob = new Blob([generatedOutput], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -144,7 +165,7 @@ export default function App() {
 
   const gridTemplateColumns =
     surface === 'desktop'
-      ? '260px minmax(0, 1fr) 340px'
+      ? '260px minmax(0, 1fr) 350px'
       : surface === 'tablet'
       ? '240px minmax(0, 1fr)'
       : '1fr';
@@ -155,7 +176,7 @@ export default function App() {
         minHeight: '100vh',
         padding: '28px 20px',
         fontFamily: 'var(--omni-font-sans)',
-        maxWidth: '1320px',
+        maxWidth: '1340px',
         margin: '0 auto',
       }}
     >
@@ -350,7 +371,7 @@ export default function App() {
                 padding: '2px 4px',
               }}
             >
-              PAGE MODULES ({modules.length})
+              LAYOUT MODULES ({modules.length})
             </div>
             {modules.map((item) => {
               const selected = item.id === activeRecord.id;
@@ -388,13 +409,39 @@ export default function App() {
             })}
           </aside>
 
-          <div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <OmniTelemetryCard
               key={`${activeRecord.id}-${surface}-${Math.round(confidenceOverride * 100)}`}
               initialRecord={activeRecord}
               surface={surface}
               sessionId="desktop-design-01"
             />
+
+            {guardrailIssues.length > 0 && (
+              <div
+                className="omni-audit-enter"
+                style={{
+                  backgroundColor: '#1d1d1f',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  borderRadius: '12px',
+                  padding: '12px 14px',
+                  fontFamily: 'var(--omni-font-mono)',
+                  fontSize: '11px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ color: '#fbbf24', fontWeight: 600 }}>
+                  TOKEN GUARDRAIL CHECKS ({guardrailIssues.length})
+                </div>
+                {guardrailIssues.map((issue) => (
+                  <div key={issue.code} style={{ color: '#e5e5ea', lineHeight: 1.4 }}>
+                    [{issue.severity.toUpperCase()}] {issue.message}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {surface === 'desktop' && (
@@ -413,8 +460,8 @@ export default function App() {
                 gap: '10px',
               }}
             >
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {(['css', 'w3c', 'handoff'] as GeneratorTab[]).map((tab) => (
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {(['css', 'w3c', 'diff', 'handoff'] as GeneratorTab[]).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => {
