@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   PlatformSurface,
+  SpatialDensityMode,
   TelemetryRecord,
   resolveSpatialDensity,
   transitionRecord,
@@ -14,8 +15,10 @@ import {
   validateTokenSet,
 } from './state/tokenGenerator';
 import { OmniTelemetryCard } from './components/OmniTelemetryCard';
+import { LivePreviewStage } from './components/LivePreviewStage';
 
 type GeneratorTab = 'css' | 'w3c' | 'diff' | 'handoff';
+type DensitySelection = 'auto' | SpatialDensityMode;
 
 const SURFACE_WIDTHS: Record<PlatformSurface, string> = {
   desktop: '100%',
@@ -89,10 +92,11 @@ const INITIAL_MODULES: TelemetryRecord[] = [
 export default function App() {
   const [surface, setSurface] = useState<PlatformSurface>('desktop');
   const [modules, setModules] = useState<TelemetryRecord[]>(INITIAL_MODULES);
-  const [selectedId, setSelectedId] = useState<string>(INITIAL_MODULES[1].id);
+  const [selectedId, setSelectedId] = useState<string>(INITIAL_MODULES[0].id);
   const [confidenceOverride, setConfidenceOverride] = useState<number>(
-    INITIAL_MODULES[1].confidenceScore
+    INITIAL_MODULES[0].confidenceScore
   );
+  const [densitySelection, setDensitySelection] = useState<DensitySelection>('auto');
   const [generatorTab, setGeneratorTab] = useState<GeneratorTab>('css');
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -109,10 +113,11 @@ export default function App() {
     activeSurface: surface,
   };
 
-  const activeDensity = resolveSpatialDensity(
-    activeRecord.state,
-    activeRecord.confidenceScore
-  );
+  const activeDensity =
+    densitySelection === 'auto'
+      ? resolveSpatialDensity(activeRecord.state, activeRecord.confidenceScore)
+      : densitySelection;
+
   const resolvedTokens = resolveTokenSet(surface, activeDensity);
   const baselineTokens = resolveTokenSet('mobile', 'compact');
   const guardrailIssues = validateTokenSet(activeRecord, resolvedTokens);
@@ -129,6 +134,7 @@ export default function App() {
   const handleSelectItem = (item: TelemetryRecord) => {
     setSelectedId(item.id);
     setConfidenceOverride(item.confidenceScore);
+    setDensitySelection('auto');
     setCopied(false);
   };
 
@@ -165,9 +171,9 @@ export default function App() {
 
   const gridTemplateColumns =
     surface === 'desktop'
-      ? '260px minmax(0, 1fr) 350px'
+      ? '250px minmax(0, 1fr) 340px'
       : surface === 'tablet'
-      ? '240px minmax(0, 1fr)'
+      ? '230px minmax(0, 1fr)'
       : '1fr';
 
   return (
@@ -176,7 +182,7 @@ export default function App() {
         minHeight: '100vh',
         padding: '28px 20px',
         fontFamily: 'var(--omni-font-sans)',
-        maxWidth: '1340px',
+        maxWidth: '1360px',
         margin: '0 auto',
       }}
     >
@@ -199,10 +205,10 @@ export default function App() {
               marginBottom: '4px',
             }}
           >
-            omni-interface-suite // dual-axis-token-generator
+            omni-interface-suite // dual-axis-design-token-system
           </div>
           <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Multi-Surface Layout Token &amp; Handoff Generator
+            Multi-Surface Layout Token &amp; Guardrail Workbench
           </h1>
         </div>
 
@@ -282,7 +288,6 @@ export default function App() {
                   fontWeight: 600,
                   cursor: 'pointer',
                   textTransform: 'capitalize',
-                  transition: 'all 160ms ease',
                 }}
               >
                 {item}
@@ -308,7 +313,44 @@ export default function App() {
           </div>
         </div>
 
-        <div style={{ flex: '1 1 260px', maxWidth: '380px' }}>
+        <div>
+          <span
+            style={{
+              display: 'block',
+              fontFamily: 'var(--omni-font-mono)',
+              fontSize: '11px',
+              color: '#98989d',
+              marginBottom: '6px',
+            }}
+          >
+            AXIS_2: DENSITY_MODE
+          </span>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            {(['auto', 'compact', 'balanced', 'expanded'] as DensitySelection[]).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setDensitySelection(mode)}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid',
+                  borderColor: densitySelection === mode ? '#70AAB3' : 'rgba(255,255,255,0.12)',
+                  backgroundColor:
+                    densitySelection === mode ? 'rgba(112, 170, 179, 0.14)' : '#111214',
+                  color: densitySelection === mode ? '#70AAB3' : '#f5f5f7',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textTransform: 'capitalize',
+                }}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ flex: '1 1 220px', maxWidth: '300px' }}>
           <div
             style={{
               display: 'flex',
@@ -319,7 +361,7 @@ export default function App() {
               marginBottom: '6px',
             }}
           >
-            <span>AXIS_2: LAYOUT_FIT_CONFIDENCE</span>
+            <span>LAYOUT_FIT_CONFIDENCE</span>
             <span style={{ color: '#f5f5f7' }}>
               {Math.round(confidenceOverride * 100)}% → {activeDensity}
             </span>
@@ -349,7 +391,6 @@ export default function App() {
             gridTemplateColumns,
             gap: '16px',
             alignItems: 'start',
-            transition: 'grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           <aside
@@ -371,7 +412,7 @@ export default function App() {
                 padding: '2px 4px',
               }}
             >
-              LAYOUT MODULES ({modules.length})
+              LAYOUT ARCHETYPES ({modules.length})
             </div>
             {modules.map((item) => {
               const selected = item.id === activeRecord.id;
@@ -388,7 +429,6 @@ export default function App() {
                     backgroundColor: selected ? 'rgba(112, 170, 179, 0.12)' : '#111214',
                     color: '#f5f5f7',
                     cursor: 'pointer',
-                    transition: 'all 160ms ease',
                   }}
                 >
                   <div
@@ -409,12 +449,11 @@ export default function App() {
             })}
           </aside>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <OmniTelemetryCard
-              key={`${activeRecord.id}-${surface}-${Math.round(confidenceOverride * 100)}`}
-              initialRecord={activeRecord}
-              surface={surface}
-              sessionId="desktop-design-01"
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <LivePreviewStage
+              moduleId={activeRecord.id}
+              tokens={resolvedTokens}
+              issues={guardrailIssues}
             />
 
             {guardrailIssues.length > 0 && (
@@ -422,7 +461,7 @@ export default function App() {
                 className="omni-audit-enter"
                 style={{
                   backgroundColor: '#1d1d1f',
-                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
                   borderRadius: '12px',
                   padding: '12px 14px',
                   fontFamily: 'var(--omni-font-mono)',
@@ -432,8 +471,8 @@ export default function App() {
                   gap: '6px',
                 }}
               >
-                <div style={{ color: '#fbbf24', fontWeight: 600 }}>
-                  TOKEN GUARDRAIL CHECKS ({guardrailIssues.length})
+                <div style={{ color: '#f87171', fontWeight: 600 }}>
+                  GUARDRAIL VIOLATIONS DETECTED ({guardrailIssues.length})
                 </div>
                 {guardrailIssues.map((issue) => (
                   <div key={issue.code} style={{ color: '#e5e5ea', lineHeight: 1.4 }}>
@@ -442,6 +481,13 @@ export default function App() {
                 ))}
               </div>
             )}
+
+            <OmniTelemetryCard
+              key={`${activeRecord.id}-${surface}-${Math.round(confidenceOverride * 100)}`}
+              initialRecord={activeRecord}
+              surface={surface}
+              sessionId="desktop-design-01"
+            />
           </div>
 
           {surface === 'desktop' && (
