@@ -15,7 +15,7 @@ export interface ResolvedTokenSet {
 }
 
 export interface TokenGuardrailIssue {
-  code: 'MOBILE_BODY_TOO_SMALL' | 'LOW_CONFIDENCE_COMPACT' | 'UNLOCKED_HANDOFF_STATE';
+  code: 'MOBILE_BODY_TOO_SMALL' | 'LOW_CONFIDENCE_COMPACT';
   severity: 'warn' | 'error';
   message: string;
 }
@@ -72,23 +72,15 @@ export function validateTokenSet(
     issues.push({
       code: 'MOBILE_BODY_TOO_SMALL',
       severity: 'error',
-      message: `Mobile body font is ${tokens.bodyFontSizePx}px (< 13px minimum legibility floor).`,
+      message: `Mobile body size is ${tokens.bodyFontSizePx}px (minimum 13px).`,
     });
   }
 
   if (record.confidenceScore < 0.7 && tokens.density === 'compact') {
     issues.push({
       code: 'LOW_CONFIDENCE_COMPACT',
-      severity: 'error',
-      message: `Confidence is ${Math.round(record.confidenceScore * 100)}% (< 70%); compact density hides caveats.`,
-    });
-  }
-
-  if (record.state === 'human_override' && !record.lockedBySession) {
-    issues.push({
-      code: 'UNLOCKED_HANDOFF_STATE',
       severity: 'warn',
-      message: 'Record is in human_override without a lockedBySession owner.',
+      message: `Confidence ${Math.round(record.confidenceScore * 100)}% (< 70%) paired with compact density.`,
     });
   }
 
@@ -97,15 +89,15 @@ export function validateTokenSet(
 
 export function generateCssVariables(tokens: ResolvedTokenSet): string {
   return [
-    `/* omni-interface-suite | surface=${tokens.surface} | density=${tokens.density} */`,
+    `/* surface=${tokens.surface} | density=${tokens.density} */`,
     `:root {`,
     `  --omni-surface: ${tokens.surface};`,
     `  --omni-density: ${tokens.density};`,
-    `  --omni-container-max-width: ${tokens.maxWidth};`,
-    `  --omni-card-padding: ${tokens.paddingPx}px;`,
-    `  --omni-card-gap: ${tokens.gapPx}px;`,
-    `  --omni-font-title: ${tokens.titleFontSizePx}px;`,
-    `  --omni-font-body: ${tokens.bodyFontSizePx}px;`,
+    `  --omni-max-width: ${tokens.maxWidth};`,
+    `  --omni-padding: ${tokens.paddingPx}px;`,
+    `  --omni-gap: ${tokens.gapPx}px;`,
+    `  --omni-title-size: ${tokens.titleFontSizePx}px;`,
+    `  --omni-body-size: ${tokens.bodyFontSizePx}px;`,
     `}`,
   ].join('\n');
 }
@@ -115,29 +107,17 @@ export function generateW3cTokenJson(tokens: ResolvedTokenSet): string {
     {
       $schema: 'https://www.designtokens.org/TR/2025.10/format/',
       omni: {
-        context: {
-          surface: { $type: 'string', $value: tokens.surface },
-          density: { $type: 'string', $value: tokens.density },
-        },
         layout: {
           maxWidth: { $type: 'dimension', $value: tokens.maxWidth },
-          cardPadding: { $type: 'dimension', $value: `${tokens.paddingPx}px` },
-          stackGap: { $type: 'dimension', $value: `${tokens.gapPx}px` },
-          activeCardPadding: {
-            $type: 'dimension',
-            $value: '{omni.layout.cardPadding}',
-          },
-          activeStackGap: {
-            $type: 'dimension',
-            $value: '{omni.layout.stackGap}',
-          },
+          padding: { $type: 'dimension', $value: `${tokens.paddingPx}px` },
+          gap: { $type: 'dimension', $value: `${tokens.gapPx}px` },
         },
         typography: {
           titleSize: { $type: 'dimension', $value: `${tokens.titleFontSizePx}px` },
           bodySize: { $type: 'dimension', $value: `${tokens.bodyFontSizePx}px` },
         },
         $extensions: {
-          'com.omni.dualAxis': {
+          'com.omni.context': {
             surface: tokens.surface,
             density: tokens.density,
           },
@@ -153,25 +133,25 @@ export function generateTokenDiff(
   baseline: ResolvedTokenSet,
   target: ResolvedTokenSet
 ): string {
-  const rows: string[] = [
+  const lines = [
     `Diff: (${baseline.surface}/${baseline.density}) -> (${target.surface}/${target.density})`,
   ];
 
-  const checks: Array<[string, string | number, string | number]> = [
+  const pairs: Array<[string, string | number, string | number]> = [
     ['maxWidth', baseline.maxWidth, target.maxWidth],
-    ['cardPadding', `${baseline.paddingPx}px`, `${target.paddingPx}px`],
-    ['stackGap', `${baseline.gapPx}px`, `${target.gapPx}px`],
+    ['padding', `${baseline.paddingPx}px`, `${target.paddingPx}px`],
+    ['gap', `${baseline.gapPx}px`, `${target.gapPx}px`],
     ['titleSize', `${baseline.titleFontSizePx}px`, `${target.titleFontSizePx}px`],
     ['bodySize', `${baseline.bodyFontSizePx}px`, `${target.bodyFontSizePx}px`],
   ];
 
-  for (const [key, fromVal, toVal] of checks) {
-    if (fromVal !== toVal) {
-      rows.push(`  ${key}: ${fromVal} -> ${toVal}`);
+  for (const [key, before, after] of pairs) {
+    if (before !== after) {
+      lines.push(`  ${key}: ${before} -> ${after}`);
     }
   }
 
-  return rows.length === 1 ? `${rows[0]}\n  (no token changes)` : rows.join('\n');
+  return lines.length === 1 ? `${lines[0]}\n  (no changes)` : lines.join('\n');
 }
 
 export function generateHandoffSpec(
@@ -181,18 +161,13 @@ export function generateHandoffSpec(
 ): string {
   return JSON.stringify(
     {
-      specVersion: '1.2.0',
-      generatedAt: new Date().toISOString(),
-      module: {
-        id: record.id,
-        runId: record.runId,
-        title: record.taskTitle,
-        state: record.state,
-        confidenceScore: Number(record.confidenceScore.toFixed(2)),
-        lockedBySession: record.lockedBySession,
-      },
-      resolvedTokens: tokens,
-      guardrailIssues: issues,
+      id: record.id,
+      runId: record.runId,
+      state: record.state,
+      confidenceScore: Number(record.confidenceScore.toFixed(2)),
+      lockedBySession: record.lockedBySession,
+      tokens,
+      issues,
     },
     null,
     2

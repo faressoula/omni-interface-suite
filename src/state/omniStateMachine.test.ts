@@ -30,6 +30,7 @@ describe('resolveSpatialDensity', () => {
   it('returns balanced when confidence is between 0.70 and 0.89 or state is human_override', () => {
     expect(resolveSpatialDensity('idle', 0.78)).toBe('balanced');
     expect(resolveSpatialDensity('human_override', 1.0)).toBe('balanced');
+    expect(resolveSpatialDensity('human_override', 0.62)).toBe('balanced');
   });
 
   it('returns compact when confidence is 0.90 or higher and not overridden', () => {
@@ -48,14 +49,29 @@ describe('transitionRecord', () => {
     expect(next.lockedBySession).toBe('mobile-triage-09');
   });
 
-  it('applies manual command override and sets confidence to 1.0', () => {
+  it('applies a manual override without changing model confidence', () => {
     const next = transitionRecord(baseRecord, {
       type: 'APPLY_HUMAN_OVERRIDE',
       manualValue: 'kubectl argo rollouts promote checkout-api --pause',
       sessionId: 'desktop-ops-01',
     });
     expect(next.proposedCommand).toContain('--pause');
-    expect(next.confidenceScore).toBe(1.0);
+    expect(next.confidenceScore).toBe(baseRecord.confidenceScore);
     expect(next.state).toBe('human_override');
+  });
+
+  it('records approval without changing model confidence', () => {
+    const lowConfidenceRecord = {
+      ...baseRecord,
+      confidenceScore: 0.62,
+      state: 'low_confidence' as const,
+    };
+    const next = transitionRecord(lowConfidenceRecord, {
+      type: 'APPROVE_AS_IS',
+      sessionId: 'reviewer-01',
+    });
+
+    expect(next.state).toBe('conflict_resolved');
+    expect(next.confidenceScore).toBe(0.62);
   });
 });

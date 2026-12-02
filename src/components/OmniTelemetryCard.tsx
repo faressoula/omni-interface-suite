@@ -9,7 +9,12 @@ import {
 export interface AuditEntry {
   id: string;
   runId: string;
-  action: string;
+  actorSessionId: string;
+  action:
+    | 'APPROVED'
+    | 'OVERRIDE_APPLIED'
+    | 'HANDOFF_TO_DESKTOP'
+    | 'RECORDS_IMPORTED';
   detail: string;
   timestamp: string;
 }
@@ -35,13 +40,16 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
   const [commandDraft, setCommandDraft] = useState<string>(initialRecord.proposedCommand);
   const [blastAckToken, setBlastAckToken] = useState<string>('');
   const [editing, setEditing] = useState<boolean>(false);
-  const [shakeLock, setShakeLock] = useState<boolean>(false);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
 
   const density = compareStandardMode
     ? 'compact'
     : resolveSpatialDensity(record.state, record.confidenceScore);
 
   const isLowConfidence = !compareStandardMode && record.confidenceScore < 0.7;
+  const isReviewResolved =
+    record.state === 'conflict_resolved' || record.state === 'human_override';
+  const needsAcknowledgement = isLowConfidence && !isReviewResolved;
   const isMediumConfidence =
     !compareStandardMode && record.confidenceScore >= 0.7 && record.confidenceScore < 0.9;
   const isMobileDrawer = surface === 'mobile' && !compareStandardMode;
@@ -63,35 +71,34 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
     ? 'rgba(112, 170, 179, 0.4)'
     : 'rgba(255,255,255,0.08)';
 
-  const emitAudit = (updated: TelemetryRecord, action: string, detail: string) => {
+  const emitAudit = (
+    updated: TelemetryRecord,
+    action: AuditEntry['action'],
+    detail: string
+  ) => {
     onRecordCommitted?.(updated, {
       id: `${updated.id}-${Date.now()}`,
       runId: updated.runId,
+      actorSessionId: sessionId,
       action,
       detail,
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: new Date().toISOString(),
     });
   };
 
-  const triggerLockShake = () => {
-    setShakeLock(false);
-    requestAnimationFrame(() => setShakeLock(true));
-  };
-
   const handleApprove = () => {
-    if (!hasAckedBlast) {
-      triggerLockShake();
-      return;
-    }
     const next = transitionRecord(record, { type: 'APPROVE_AS_IS', sessionId });
     setRecord(next);
     setEditing(false);
-    emitAudit(next, 'APPROVED_EXECUTION', `Executed: ${next.proposedCommand}`);
+    emitAudit(next, 'APPROVED', `Approved proposal: ${next.proposedCommand}`);
   };
 
   const handleSaveOverride = () => {
     const trimmed = commandDraft.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setOverrideError('Enter a command before applying the override.');
+      return;
+    }
     const next = transitionRecord(record, {
       type: 'APPLY_HUMAN_OVERRIDE',
       manualValue: trimmed,
@@ -99,7 +106,8 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
     });
     setRecord(next);
     setEditing(false);
-    emitAudit(next, 'HUMAN_OVERRIDE_APPLIED', `Patched command: ${trimmed}`);
+    setOverrideError(null);
+    emitAudit(next, 'OVERRIDE_APPLIED', `Replaced proposal with: ${trimmed}`);
   };
 
   const handleHandoff = () => {
@@ -114,8 +122,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
 
   const cardClasses = [
     'omni-card-animate',
-    isLowConfidence ? 'omni-lockout-pulse' : '',
-    shakeLock ? 'omni-shake' : '',
+    needsAcknowledgement ? 'omni-lockout-pulse' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -123,7 +130,6 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
   return (
     <article
       className={cardClasses}
-      onAnimationEnd={() => setShakeLock(false)}
       style={{
         backgroundColor: '#1d1d1f',
         border: `1px solid ${borderColorByState}`,
@@ -215,7 +221,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
       )}
 
       {/* Low-Confidence Guardrail Lockout (Desktop/Tablet) */}
-      {!isMobileDrawer && isLowConfidence && (
+      {!isMobileDrawer && needsAcknowledgement && (
         <div
           className="omni-audit-enter"
           style={{
@@ -235,8 +241,8 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               color: '#fbbf24',
             }}
           >
-            DIRECT EXECUTION LOCKED (&lt;70% CERTAINTY) — TYPE &ldquo;{requiredAckText}&rdquo; TO
-            UNLOCK:
+            APPROVAL REQUIRES ACKNOWLEDGEMENT (&lt;70% CERTAINTY) — TYPE &ldquo;{requiredAckText}&rdquo;
+            TO CONTINUE:
           </label>
           <input
             type="text"
@@ -261,10 +267,13 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
         <div className="omni-audit-enter" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <textarea
             rows={2}
+            aria-label="Replacement command"
+            maxLength={2000}
             value={commandDraft}
             onChange={(e) => setCommandDraft(e.target.value)}
             style={{
               width: '100%',
+              boxSizing: 'border-box',
               padding: '10px',
               borderRadius: '8px',
               border: '1px solid #70AAB3',
@@ -275,8 +284,14 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               resize: 'vertical',
             }}
           />
+          {overrideError && (
+            <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '12px' }}>
+              {overrideError}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
+              type="button"
               onClick={handleSaveOverride}
               style={{
                 padding: '7px 12px',
@@ -292,6 +307,7 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               Apply Patch &amp; Lock Override
             </button>
             <button
+              type="button"
               onClick={() => setEditing(false)}
               style={{
                 padding: '7px 12px',
@@ -311,8 +327,9 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
 
       {/* Action Bar */}
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
-        {isMobileDrawer && isLowConfidence ? (
+        {isMobileDrawer && needsAcknowledgement ? (
           <button
+            type="button"
             onClick={handleHandoff}
             style={{
               width: '100%',
@@ -327,46 +344,54 @@ export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
               transition: 'transform 140ms ease, background-color 180ms ease',
             }}
           >
-            Mobile Guardrail: Lock &amp; Escalate to Desktop Inspector
+            Lock &amp; Escalate to Desktop Review
           </button>
         ) : (
           <>
             <button
+              type="button"
               onClick={handleApprove}
-              aria-disabled={!hasAckedBlast || record.state === 'conflict_resolved'}
+              disabled={!hasAckedBlast || isReviewResolved}
               style={{
                 padding: '8px 14px',
                 borderRadius: '8px',
                 border: 'none',
                 backgroundColor:
-                  record.state === 'conflict_resolved'
+                  isReviewResolved
                     ? 'rgba(112, 170, 179, 0.25)'
                     : hasAckedBlast
                     ? '#70AAB3'
                     : 'rgba(255,255,255,0.08)',
                 color:
-                  record.state === 'conflict_resolved'
+                  isReviewResolved
                     ? '#70AAB3'
                     : hasAckedBlast
                     ? '#0d1117'
                     : '#6e6e73',
                 fontWeight: 600,
                 fontSize: '13px',
-                cursor: record.state === 'conflict_resolved' ? 'default' : 'pointer',
+                cursor:
+                  !hasAckedBlast || isReviewResolved
+                    ? 'not-allowed'
+                    : 'pointer',
                 transition: 'transform 140ms ease, background-color 180ms ease, color 180ms ease',
               }}
             >
               {record.state === 'conflict_resolved'
-                ? 'Executed'
+                ? 'Approved'
+                : record.state === 'human_override'
+                ? 'Overridden'
                 : isLowConfidence
-                ? 'Unlock & Execute'
-                : 'Approve & Execute'}
+                ? 'Acknowledge & Approve'
+                : 'Approve & Lock'}
             </button>
 
             {!compareStandardMode && !editing && record.state !== 'conflict_resolved' && (
               <button
+                type="button"
                 onClick={() => {
                   setCommandDraft(record.proposedCommand);
+                  setOverrideError(null);
                   setEditing(true);
                 }}
                 style={{

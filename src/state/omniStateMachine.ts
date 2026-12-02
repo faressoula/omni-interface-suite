@@ -34,10 +34,13 @@ export function resolveSpatialDensity(
   state: InferenceState,
   confidenceScore: number
 ): SpatialDensityMode {
+  if (state === 'human_override') {
+    return 'balanced';
+  }
   if (state === 'low_confidence' || confidenceScore < 0.7) {
     return 'expanded';
   }
-  if (state === 'human_override' || confidenceScore < 0.9) {
+  if (confidenceScore < 0.9) {
     return 'balanced';
   }
   return 'compact';
@@ -54,7 +57,6 @@ export function transitionRecord(
       return {
         ...record,
         proposedCommand: event.manualValue,
-        confidenceScore: 1.0,
         state: 'human_override',
         lockedBySession: event.sessionId,
         updatedAt: timestamp,
@@ -63,7 +65,6 @@ export function transitionRecord(
     case 'APPROVE_AS_IS':
       return {
         ...record,
-        confidenceScore: 1.0,
         state: 'conflict_resolved',
         lockedBySession: event.sessionId,
         updatedAt: timestamp,
