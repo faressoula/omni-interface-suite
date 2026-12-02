@@ -3,8 +3,17 @@ import {
   PlatformSurface,
   TelemetryRecord,
   resolveSpatialDensity,
+  transitionRecord,
 } from './state/omniStateMachine';
-import { AuditEntry, OmniTelemetryCard } from './components/OmniTelemetryCard';
+import {
+  generateCssVariables,
+  generateHandoffSpec,
+  generateW3cTokenJson,
+  resolveTokenSet,
+} from './state/tokenGenerator';
+import { OmniTelemetryCard } from './components/OmniTelemetryCard';
+
+type GeneratorTab = 'css' | 'w3c' | 'handoff';
 
 const SURFACE_WIDTHS: Record<PlatformSurface, string> = {
   desktop: '100%',
@@ -12,16 +21,16 @@ const SURFACE_WIDTHS: Record<PlatformSurface, string> = {
   mobile: '390px',
 };
 
-const INITIAL_QUEUE: TelemetryRecord[] = [
+const INITIAL_MODULES: TelemetryRecord[] = [
   {
-    id: 'rec-01',
-    runId: 'run_89a4c',
-    agentName: 'triage-bot',
-    taskTitle: 'Label & Route GitHub Issue #412 (Memory Leak in Worker Pool)',
-    proposedCommand: 'gh issue edit 412 --add-label "bug,runtime" --assignee @core-systems',
-    blastRadius: 'repo:acme/worker-engine (metadata only)',
-    uncertaintyReason: 'Stack trace matches 14 prior issues in worker_pool.c with 96% similarity.',
-    latencyMs: 410,
+    id: 'mod-01',
+    runId: 'pdp_hero_v4',
+    agentName: 'spec-layout-engine',
+    taskTitle: 'Hero Feature Banner & Primary Value Proposition',
+    proposedCommand: 'grid-template: "media spec" 1fr 380px / auto 1fr; density=compact;',
+    blastRadius: 'pdp-above-the-fold (mobile + desktop)',
+    uncertaintyReason: 'Headline + 3-bullet spec list fits cleanly above mobile fold at 96% clarity.',
+    latencyMs: 180,
     confidenceScore: 0.96,
     state: 'idle',
     activeSurface: 'desktop',
@@ -29,30 +38,30 @@ const INITIAL_QUEUE: TelemetryRecord[] = [
     updatedAt: '2026-12-01T20:10:00.000Z',
   },
   {
-    id: 'rec-02',
-    runId: 'run_89a7f',
-    agentName: 'schema-migrator',
-    taskTitle: 'Drop Unused Index on Production Orders Table',
-    proposedCommand: 'DROP INDEX CONCURRENTLY idx_orders_legacy_ref ON prod.orders;',
-    blastRadius: 'db:prod-primary (42.8M rows • irreversible)',
-    uncertaintyReason: 'Index had 0 reads in 14 days, but monthly billing cron runs on the 1st.',
-    latencyMs: 1180,
+    id: 'mod-02',
+    runId: 'pdp_matrix_09',
+    agentName: 'comparison-grid-agent',
+    taskTitle: 'Multi-Model Comparison Table & Thermal/Capacity Specs',
+    proposedCommand: 'columns=4; sticky-first-col=true; collapse-rows-mobile=true;',
+    blastRadius: 'comparison-module (12 spec rows • horizontal scroll risk on <420px)',
+    uncertaintyReason: '8-column comparison table compresses cell labels below 12px on 390px mobile.',
+    latencyMs: 340,
     confidenceScore: 0.62,
     state: 'low_confidence',
     activeSurface: 'mobile',
-    lockedBySession: 'mobile-triage-04',
+    lockedBySession: 'mobile-review-02',
     updatedAt: '2026-12-01T20:14:00.000Z',
   },
   {
-    id: 'rec-03',
-    runId: 'run_90b1e',
-    agentName: 'deploy-guard',
-    taskTitle: 'Promote Canary Build v2.14.0 to 100% Traffic',
-    proposedCommand: 'kubectl argo rollouts promote checkout-api --namespace=prod',
-    blastRadius: 'cluster:us-east-prod (24 pods • p99 latency +4ms)',
-    uncertaintyReason: 'Canary passed 9/10 health checks; 1 metric still warming up.',
-    latencyMs: 640,
-    confidenceScore: 0.78,
+    id: 'mod-03',
+    runId: 'pdp_hotspot_03',
+    agentName: 'hotspot-mapper',
+    taskTitle: 'Interactive Component Callouts & Setup Checklist',
+    proposedCommand: 'pins=5; popover-mode=drawer-on-mobile; spacing=balanced;',
+    blastRadius: 'secondary-gallery (5 callout pins • touch target >= 44px)',
+    uncertaintyReason: 'Pin #4 sits near right edge on 820px tablet; verified safe spacing on 4/5 pins.',
+    latencyMs: 240,
+    confidenceScore: 0.81,
     state: 'idle',
     activeSurface: 'desktop',
     lockedBySession: null,
@@ -62,67 +71,80 @@ const INITIAL_QUEUE: TelemetryRecord[] = [
 
 export default function App() {
   const [surface, setSurface] = useState<PlatformSurface>('desktop');
-  const [queue, setQueue] = useState<TelemetryRecord[]>(INITIAL_QUEUE);
-  const [selectedId, setSelectedId] = useState<string>(INITIAL_QUEUE[1].id);
-  const [confidenceOverride, setConfidenceOverride] = useState<number>(INITIAL_QUEUE[1].confidenceScore);
-  const [compareStandardMode, setCompareStandardMode] = useState<boolean>(false);
-  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  const [modules, setModules] = useState<TelemetryRecord[]>(INITIAL_MODULES);
+  const [selectedId, setSelectedId] = useState<string>(INITIAL_MODULES[1].id);
+  const [confidenceOverride, setConfidenceOverride] = useState<number>(
+    INITIAL_MODULES[1].confidenceScore
+  );
+  const [generatorTab, setGeneratorTab] = useState<GeneratorTab>('css');
+  const [copied, setCopied] = useState<boolean>(false);
 
-  const activeBase = queue.find((r) => r.id === selectedId) ?? queue[0];
+  const activeBase = modules.find((r) => r.id === selectedId) ?? modules[0];
   const activeRecord: TelemetryRecord = {
     ...activeBase,
     confidenceScore: confidenceOverride,
     state:
-      activeBase.state === 'human_override' || activeBase.state === 'conflict_resolved'
-        ? activeBase.state
+      activeBase.state === 'human_override'
+        ? 'human_override'
         : confidenceOverride < 0.7
         ? 'low_confidence'
         : 'idle',
     activeSurface: surface,
   };
 
-  const activeDensity = compareStandardMode
-    ? 'compact'
-    : resolveSpatialDensity(activeRecord.state, activeRecord.confidenceScore);
+  const activeDensity = resolveSpatialDensity(
+    activeRecord.state,
+    activeRecord.confidenceScore
+  );
+  const resolvedTokens = resolveTokenSet(surface, activeDensity);
+
+  const generatedOutput =
+    generatorTab === 'css'
+      ? generateCssVariables(resolvedTokens)
+      : generatorTab === 'w3c'
+      ? generateW3cTokenJson(resolvedTokens)
+      : generateHandoffSpec(activeRecord, resolvedTokens);
 
   const handleSelectItem = (item: TelemetryRecord) => {
     setSelectedId(item.id);
     setConfidenceOverride(item.confidenceScore);
+    setCopied(false);
   };
 
-  const handleRecordCommitted = (updated: TelemetryRecord, entry: AuditEntry) => {
-    setQueue((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    setConfidenceOverride(updated.confidenceScore);
-    setAuditLog((prev) => [entry, ...prev]);
+  const handleEscalateToDesktop = () => {
+    const updated = transitionRecord(activeRecord, {
+      type: 'HANDOFF_SURFACE',
+      targetSurface: 'desktop',
+      sessionId: 'mobile-review-02 -> desktop-design-01',
+    });
+    setModules((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setSurface('desktop');
+  };
 
-    const nextPending = queue.find(
-      (r) => r.id !== updated.id && r.state !== 'conflict_resolved' && r.state !== 'human_override'
-    );
-    if (nextPending) {
-      setSelectedId(nextPending.id);
-      setConfidenceOverride(nextPending.confidenceScore);
+  const handleCopyOutput = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedOutput);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
     }
   };
 
-  const handleEscalateSurface = (updated: TelemetryRecord) => {
-    setQueue((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    setSurface('desktop');
-    setCompareStandardMode(false);
-    setAuditLog((prev) => [
-      {
-        id: `${updated.id}-handoff-${Date.now()}`,
-        runId: updated.runId,
-        action: 'SURFACE_ESCALATION',
-        detail: `Locked session (${updated.lockedBySession}) & escalated to desktop`,
-        timestamp: new Date().toLocaleTimeString(),
-      },
-      ...prev,
-    ]);
+  const handleDownloadOutput = () => {
+    const ext = generatorTab === 'css' ? 'css' : 'json';
+    const blob = new Blob([generatedOutput], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `omni-${surface}-${activeDensity}-${generatorTab}.${ext}`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const gridTemplateColumns =
     surface === 'desktop'
-      ? '260px minmax(0, 1fr) 300px'
+      ? '260px minmax(0, 1fr) 340px'
       : surface === 'tablet'
       ? '240px minmax(0, 1fr)'
       : '1fr';
@@ -133,17 +155,16 @@ export default function App() {
         minHeight: '100vh',
         padding: '28px 20px',
         fontFamily: 'var(--omni-font-sans)',
-        maxWidth: '1280px',
+        maxWidth: '1320px',
         margin: '0 auto',
       }}
     >
-      {/* Top Bar */}
       <header
         style={{
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'space-between',
-          alignItems: 'center',
+          alignItems: 'flex-end',
           gap: '16px',
           marginBottom: '20px',
         }}
@@ -157,53 +178,47 @@ export default function App() {
               marginBottom: '4px',
             }}
           >
-            omni-interface-suite // risk-calibrated-orchestrator
+            omni-interface-suite // dual-axis-token-generator
           </div>
           <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Agent Execution &amp; Spatial Density Workbench
+            Multi-Surface Layout Token &amp; Handoff Generator
           </h1>
         </div>
 
-        {/* Before vs After Comparison Toggle */}
         <div style={{ display: 'flex', gap: '8px' }}>
           <button
-            onClick={() => setCompareStandardMode(false)}
+            onClick={handleCopyOutput}
             style={{
               padding: '7px 12px',
               borderRadius: '8px',
-              border: '1px solid',
-              borderColor: !compareStandardMode ? '#70AAB3' : 'rgba(255,255,255,0.12)',
-              backgroundColor: !compareStandardMode ? 'rgba(112, 170, 179, 0.14)' : '#1d1d1f',
-              color: !compareStandardMode ? '#70AAB3' : '#f5f5f7',
+              border: '1px solid rgba(112, 170, 179, 0.45)',
+              backgroundColor: 'rgba(112, 170, 179, 0.14)',
+              color: '#70AAB3',
               fontFamily: 'var(--omni-font-mono)',
               fontSize: '12px',
               cursor: 'pointer',
-              transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
             }}
           >
-            Omni Adaptive
+            {copied ? 'Copied!' : `Copy ${generatorTab.toUpperCase()}`}
           </button>
           <button
-            onClick={() => setCompareStandardMode(true)}
+            onClick={handleDownloadOutput}
             style={{
               padding: '7px 12px',
               borderRadius: '8px',
-              border: '1px solid',
-              borderColor: compareStandardMode ? '#fbbf24' : 'rgba(255,255,255,0.12)',
-              backgroundColor: compareStandardMode ? 'rgba(245, 158, 11, 0.14)' : '#1d1d1f',
-              color: compareStandardMode ? '#fbbf24' : '#f5f5f7',
+              border: '1px solid rgba(255,255,255,0.14)',
+              backgroundColor: '#1d1d1f',
+              color: '#f5f5f7',
               fontFamily: 'var(--omni-font-mono)',
               fontSize: '12px',
               cursor: 'pointer',
-              transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
             }}
           >
-            Standard UI (Static)
+            Export File
           </button>
         </div>
       </header>
 
-      {/* Dual-Axis Controls */}
       <section
         style={{
           backgroundColor: '#1d1d1f',
@@ -246,12 +261,29 @@ export default function App() {
                   fontWeight: 600,
                   cursor: 'pointer',
                   textTransform: 'capitalize',
-                  transition: 'background-color 180ms ease, border-color 180ms ease, color 180ms ease',
+                  transition: 'all 160ms ease',
                 }}
               >
                 {item}
               </button>
             ))}
+            {surface !== 'desktop' && (
+              <button
+                onClick={handleEscalateToDesktop}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                  color: '#fbbf24',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Lock &amp; Escalate to Desktop
+              </button>
+            )}
           </div>
         </div>
 
@@ -266,7 +298,7 @@ export default function App() {
               marginBottom: '6px',
             }}
           >
-            <span>AXIS_2: CERTAINTY_SCORE</span>
+            <span>AXIS_2: LAYOUT_FIT_CONFIDENCE</span>
             <span style={{ color: '#f5f5f7' }}>
               {Math.round(confidenceOverride * 100)}% → {activeDensity}
             </span>
@@ -283,7 +315,6 @@ export default function App() {
         </div>
       </section>
 
-      {/* Adaptive Workspace */}
       <section
         style={{
           maxWidth: SURFACE_WIDTHS[surface],
@@ -300,7 +331,6 @@ export default function App() {
             transition: 'grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
-          {/* Pane 1: Live Queue */}
           <aside
             style={{
               backgroundColor: '#1d1d1f',
@@ -320,11 +350,10 @@ export default function App() {
                 padding: '2px 4px',
               }}
             >
-              AGENT QUEUE ({queue.length})
+              PAGE MODULES ({modules.length})
             </div>
-            {queue.map((item) => {
+            {modules.map((item) => {
               const selected = item.id === activeRecord.id;
-              const resolved = item.state === 'conflict_resolved' || item.state === 'human_override';
               return (
                 <button
                   key={item.id}
@@ -338,21 +367,18 @@ export default function App() {
                     backgroundColor: selected ? 'rgba(112, 170, 179, 0.12)' : '#111214',
                     color: '#f5f5f7',
                     cursor: 'pointer',
-                    transition: 'background-color 160ms ease, border-color 160ms ease',
+                    transition: 'all 160ms ease',
                   }}
                 >
                   <div
                     style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
                       fontFamily: 'var(--omni-font-mono)',
                       fontSize: '11px',
-                      color: resolved ? '#34d399' : '#70AAB3',
+                      color: '#70AAB3',
                       marginBottom: '2px',
                     }}
                   >
-                    <span>{item.runId}</span>
-                    <span>{resolved ? item.state : `${Math.round(item.confidenceScore * 100)}%`}</span>
+                    {item.runId} • {Math.round(item.confidenceScore * 100)}%
                   </div>
                   <div style={{ fontSize: '13px', fontWeight: 500, lineHeight: 1.35 }}>
                     {item.taskTitle}
@@ -362,20 +388,15 @@ export default function App() {
             })}
           </aside>
 
-          {/* Pane 2: Active Execution Card */}
           <div>
             <OmniTelemetryCard
-              key={`${activeRecord.id}-${surface}-${compareStandardMode}`}
+              key={`${activeRecord.id}-${surface}-${Math.round(confidenceOverride * 100)}`}
               initialRecord={activeRecord}
               surface={surface}
-              sessionId="desktop-ops-01"
-              compareStandardMode={compareStandardMode}
-              onRecordCommitted={handleRecordCommitted}
-              onEscalateSurface={handleEscalateSurface}
+              sessionId="desktop-design-01"
             />
           </div>
 
-          {/* Pane 3: Audit & State Telemetry (Desktop) */}
           {surface === 'desktop' && (
             <aside
               className="omni-audit-enter"
@@ -392,33 +413,45 @@ export default function App() {
                 gap: '10px',
               }}
             >
-              <div style={{ color: '#70AAB3', fontWeight: 600 }}>EXECUTION AUDIT LOG</div>
-              {auditLog.length === 0 ? (
-                <div style={{ color: '#6e6e73', lineHeight: 1.45 }}>
-                  No actions committed yet. Approve a task, patch a command, or escalate a mobile
-                  low-confidence item to record state transitions.
-                </div>
-              ) : (
-                auditLog.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="omni-audit-enter"
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {(['css', 'w3c', 'handoff'] as GeneratorTab[]).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => {
+                      setGeneratorTab(tab);
+                      setCopied(false);
+                    }}
                     style={{
-                      padding: '8px 10px',
-                      borderRadius: '8px',
-                      backgroundColor: '#111214',
-                      border: '1px solid rgba(255,255,255,0.06)',
-                      color: '#f5f5f7',
-                      lineHeight: 1.4,
+                      padding: '5px 8px',
+                      borderRadius: '6px',
+                      border: '1px solid',
+                      borderColor: generatorTab === tab ? '#70AAB3' : 'rgba(255,255,255,0.1)',
+                      backgroundColor:
+                        generatorTab === tab ? 'rgba(112, 170, 179, 0.14)' : '#111214',
+                      color: generatorTab === tab ? '#70AAB3' : '#f5f5f7',
+                      fontSize: '11px',
+                      textTransform: 'uppercase',
+                      cursor: 'pointer',
                     }}
                   >
-                    <div style={{ color: '#70AAB3' }}>
-                      {entry.timestamp} • {entry.action}
-                    </div>
-                    <div>{entry.detail}</div>
-                  </div>
-                ))
-              )}
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              <pre
+                style={{
+                  margin: 0,
+                  padding: '10px',
+                  borderRadius: '8px',
+                  backgroundColor: '#111214',
+                  color: '#f5f5f7',
+                  overflowX: 'auto',
+                  lineHeight: 1.45,
+                }}
+              >
+                {generatedOutput}
+              </pre>
             </aside>
           )}
         </div>
