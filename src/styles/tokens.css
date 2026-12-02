@@ -1,0 +1,72 @@
+:root {
+  /* Typography */
+  --omni-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --omni-font-mono: 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
+
+  /* 8pt Spatial Rhythm Primitives */
+  --omni-space-1: 4px;
+  --omni-space-2: 8px;
+  --omni-space-3: 12px;
+  --omni-space-4: 16px;
+  --omni-space-6: 24px;
+  --omni-space-8: 32px;
+
+  /* Squircle Radii */
+  --omni-radius-sm: 8px;
+  --omni-radius-md: 12px;
+  --omni-radius-lg: 16px;
+
+  /* Low-Glare Palette */
+  --omni-bg-canvas: #111214;
+  --omni-bg-card: #1d1d1f;
+  --omni-bg-elevated: #262629;
+  --omni-text-primary: #f5f5f7;
+  --omni-text-muted: #98989d;
+  --omni-accent-primary: #70aab3;
+
+  /* Confidence Tier Accents */
+  --omni-confidence-high: #10b981;
+  --omni-confidence-review: #f59e0b;
+  --omni-confidence-critical: #ef4444;
+
+  /* Default Spatial Mode */
+  --layout-card-padding: var(--omni-space-3);
+  --layout-stack-gap: var(--omni-space-2);
+  --layout-card-radius: var(--omni-radius-md);
+  --layout-border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Axis 1: Platform Surface Breakpoints */
+[data-surface="desktop"] {
+  --grid-columns: 12;
+  --grid-gutter: var(--omni-space-4);
+}
+
+[data-surface="tablet"] {
+  --grid-columns: 8;
+  --grid-gutter: var(--omni-space-3);
+}
+
+[data-surface="mobile"] {
+  --grid-columns: 4;
+  --grid-gutter: var(--omni-space-2);
+}
+
+/* Axis 2: Inference Density Modes */
+[data-density="compact"] {
+  --layout-card-padding: var(--omni-space-3);
+  --layout-stack-gap: var(--omni-space-2);
+  --layout-border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-density="balanced"] {
+  --layout-card-padding: var(--omni-space-4);
+  --layout-stack-gap: var(--omni-space-3);
+  --layout-border-color: rgba(245, 158, 11, 0.45);
+}
+
+[data-density="expanded"] {
+  --layout-card-padding: var(--omni-space-6);
+  --layout-stack-gap: var(--omni-space-4);
+  --layout-border-color: rgba(239, 68, 68, 0.55);
+}

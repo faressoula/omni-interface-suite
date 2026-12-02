@@ -1,0 +1,53 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "primitives": {
+    "space": {
+      "0": { "$value": "0px", "$type": "dimension" },
+      "1": { "$value": "4px", "$type": "dimension" },
+      "2": { "$value": "8px", "$type": "dimension" },
+      "3": { "$value": "12px", "$type": "dimension" },
+      "4": { "$value": "16px", "$type": "dimension" },
+      "6": { "$value": "24px", "$type": "dimension" },
+      "8": { "$value": "32px", "$type": "dimension" }
+    },
+    "radius": {
+      "sm": { "$value": "8px", "$type": "dimension" },
+      "md": { "$value": "12px", "$type": "dimension" },
+      "lg": { "$value": "16px", "$type": "dimension" }
+    },
+    "color": {
+      "neutral-950": { "$value": "#111214", "$type": "color" },
+      "neutral-900": { "$value": "#1D1D1F", "$type": "color" },
+      "neutral-800": { "$value": "#2C2C2E", "$type": "color" },
+      "neutral-100": { "$value": "#F5F5F7", "$type": "color" },
+      "teal-500": { "$value": "#70AAB3", "$type": "color" },
+      "emerald-500": { "$value": "#10B981", "$type": "color" },
+      "amber-500": { "$value": "#F59E0B", "$type": "color" },
+      "rose-500": { "$value": "#EF4444", "$type": "color" }
+    }
+  },
+  "semantic": {
+    "surface": {
+      "canvas": { "$value": "{primitives.color.neutral-950}", "$type": "color" },
+      "card": { "$value": "{primitives.color.neutral-900}", "$type": "color" },
+      "elevated": { "$value": "{primitives.color.neutral-800}", "$type": "color" }
+    },
+    "confidence": {
+      "high": {
+        "border": { "$value": "{primitives.color.emerald-500}", "$type": "color" },
+        "padding": { "$value": "{primitives.space.3}", "$type": "dimension" },
+        "gap": { "$value": "{primitives.space.2}", "$type": "dimension" }
+      },
+      "review": {
+        "border": { "$value": "{primitives.color.amber-500}", "$type": "color" },
+        "padding": { "$value": "{primitives.space.4}", "$type": "dimension" },
+        "gap": { "$value": "{primitives.space.3}", "$type": "dimension" }
+      },
+      "critical": {
+        "border": { "$value": "{primitives.color.rose-500}", "$type": "color" },
+        "padding": { "$value": "{primitives.space.6}", "$type": "dimension" },
+        "gap": { "$value": "{primitives.space.4}", "$type": "dimension" }
+      }
+    }
+  }
+}
