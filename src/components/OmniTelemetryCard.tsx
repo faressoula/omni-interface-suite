@@ -1,164 +1,370 @@
 import React, { useState } from 'react';
 import {
-  TelemetryRecord,
   PlatformSurface,
+  TelemetryRecord,
   resolveSpatialDensity,
   transitionRecord,
 } from '../state/omniStateMachine';
+
+export interface AuditEntry {
+  id: string;
+  runId: string;
+  action: string;
+  detail: string;
+  timestamp: string;
+}
 
 interface OmniTelemetryCardProps {
   initialRecord: TelemetryRecord;
   surface: PlatformSurface;
   sessionId: string;
+  compareStandardMode?: boolean;
+  onRecordCommitted?: (updated: TelemetryRecord, audit: AuditEntry) => void;
+  onEscalateSurface?: (updated: TelemetryRecord) => void;
 }
 
 export const OmniTelemetryCard: React.FC<OmniTelemetryCardProps> = ({
   initialRecord,
   surface,
   sessionId,
+  compareStandardMode = false,
+  onRecordCommitted,
+  onEscalateSurface,
 }) => {
-  const [record, setRecord] = useState<TelemetryRecord>({
-    ...initialRecord,
-    activeSurface: surface,
-  });
-  const [commandDraft, setCommandDraft] = useState(record.proposedCommand);
+  const [record, setRecord] = useState<TelemetryRecord>(initialRecord);
+  const [commandDraft, setCommandDraft] = useState<string>(initialRecord.proposedCommand);
+  const [blastAckToken, setBlastAckToken] = useState<string>('');
+  const [editing, setEditing] = useState<boolean>(false);
 
-  const density = resolveSpatialDensity(record.state, record.confidenceScore);
-  const requiresVerification = density !== 'compact';
-  const confidencePct = Math.round(record.confidenceScore * 100);
+  const density = compareStandardMode
+    ? 'compact'
+    : resolveSpatialDensity(record.state, record.confidenceScore);
 
-  const handlePatchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setRecord((prev) =>
-      transitionRecord(prev, {
-        type: 'APPLY_HUMAN_OVERRIDE',
-        manualValue: commandDraft,
-        sessionId,
-      })
-    );
+  const isLowConfidence = !compareStandardMode && record.confidenceScore < 0.7;
+  const isMediumConfidence =
+    !compareStandardMode && record.confidenceScore >= 0.7 && record.confidenceScore < 0.9;
+  const isMobileDrawer = surface === 'mobile' && !compareStandardMode;
+
+  const requiredAckText = record.blastRadius.split(' ')[0] || 'CONFIRM';
+  const hasAckedBlast = !isLowConfidence || blastAckToken.trim() === requiredAckText;
+
+  const paddingByDensity = {
+    compact: '14px',
+    balanced: '20px',
+    expanded: '26px',
+  }[density];
+
+  const borderColorByState = compareStandardMode
+    ? 'rgba(255,255,255,0.1)'
+    : isLowConfidence
+    ? 'rgba(245, 158, 11, 0.5)'
+    : isMediumConfidence
+    ? 'rgba(112, 170, 179, 0.4)'
+    : 'rgba(255,255,255,0.08)';
+
+  const emitAudit = (updated: TelemetryRecord, action: string, detail: string) => {
+    onRecordCommitted?.(updated, {
+      id: `${updated.id}-${Date.now()}`,
+      runId: updated.runId,
+      action,
+      detail,
+      timestamp: new Date().toLocaleTimeString(),
+    });
+  };
+
+  const handleApprove = () => {
+    const next = transitionRecord(record, { type: 'APPROVE_AS_IS', sessionId });
+    setRecord(next);
+    setEditing(false);
+    emitAudit(next, 'APPROVED_EXECUTION', `Executed: ${next.proposedCommand}`);
+  };
+
+  const handleSaveOverride = () => {
+    const trimmed = commandDraft.trim();
+    if (!trimmed) return;
+    const next = transitionRecord(record, {
+      type: 'APPLY_HUMAN_OVERRIDE',
+      manualValue: trimmed,
+      sessionId,
+    });
+    setRecord(next);
+    setEditing(false);
+    emitAudit(next, 'HUMAN_OVERRIDE_APPLIED', `Patched command: ${trimmed}`);
+  };
+
+  const handleHandoff = () => {
+    const target: PlatformSurface = surface === 'mobile' ? 'desktop' : 'desktop';
+    const next = transitionRecord(record, {
+      type: 'HANDOFF_SURFACE',
+      targetSurface: target,
+      sessionId: `${sessionId} -> desktop-ops-01`,
+    });
+    setRecord(next);
+    onEscalateSurface?.(next);
   };
 
   return (
     <article
-      data-surface={surface}
-      data-density={density}
       style={{
-        backgroundColor: 'var(--omni-bg-card)',
-        color: 'var(--omni-text-primary)',
-        padding: 'var(--layout-card-padding)',
-        borderRadius: 'var(--layout-card-radius)',
-        border: '1px solid var(--layout-border-color)',
+        backgroundColor: '#1d1d1f',
+        border: `1px solid ${borderColorByState}`,
+        borderRadius: '14px',
+        padding: paddingByDensity,
         display: 'flex',
         flexDirection: 'column',
-        gap: 'var(--layout-stack-gap)',
-        fontFamily: 'var(--omni-font-sans)',
+        gap: density === 'expanded' ? '18px' : '12px',
         transition: 'padding 180ms ease, gap 180ms ease, border-color 180ms ease',
       }}
     >
-      {/* Top Metadata Strip (Cascadia Code) */}
-      <header
+      {/* Header Row */}
+      <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: '8px',
           flexWrap: 'wrap',
-          fontFamily: 'var(--omni-font-mono)',
-          fontSize: '12px',
-          color: 'var(--omni-text-muted)',
         }}
       >
-        <span>
+        <div style={{ fontFamily: 'var(--omni-font-mono)', fontSize: '12px', color: '#70AAB3' }}>
           {record.runId} • {record.agentName} • {record.latencyMs}ms
-        </span>
-        <span
+        </div>
+        <div
           style={{
-            padding: '2px 8px',
-            borderRadius: '6px',
-            backgroundColor: 'var(--omni-bg-elevated)',
-            color: 'var(--omni-text-primary)',
-            fontWeight: 500,
+            fontFamily: 'var(--omni-font-mono)',
+            fontSize: '11px',
+            padding: '3px 8px',
+            borderRadius: '999px',
+            backgroundColor: isLowConfidence
+              ? 'rgba(245, 158, 11, 0.16)'
+              : 'rgba(112, 170, 179, 0.14)',
+            color: isLowConfidence ? '#fbbf24' : '#70AAB3',
           }}
         >
-          conf:{confidencePct}% [{density}]
-        </span>
-      </header>
-
-      {/* Human-Readable Task Title (Inter) */}
-      <div>
-        <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 600, letterSpacing: '-0.01em' }}>
-          {record.taskTitle}
-        </h3>
-        <p style={{ margin: 0, fontSize: '13px', color: 'var(--omni-text-muted)' }}>
-          {record.uncertaintyReason}
-        </p>
+          {Math.round(record.confidenceScore * 100)}% certainty • {record.state}
+        </div>
       </div>
 
-      {/* Concrete Payload / Command Block (Cascadia Code) */}
-      <div
+      {/* Task Title */}
+      <div>
+        <h2 style={{ margin: '0 0 6px', fontSize: '17px', fontWeight: 600 }}>
+          {record.taskTitle}
+        </h2>
+        <div style={{ fontFamily: 'var(--omni-font-mono)', fontSize: '12px', color: '#98989d' }}>
+          Blast radius: <span style={{ color: '#f5f5f7' }}>{record.blastRadius}</span>
+        </div>
+      </div>
+
+      {/* Proposed Command Payload */}
+      <pre
         style={{
-          padding: 'var(--omni-space-3)',
-          backgroundColor: 'var(--omni-bg-canvas)',
+          margin: 0,
+          padding: '10px 12px',
+          borderRadius: '8px',
+          backgroundColor: '#111214',
           border: '1px solid rgba(255,255,255,0.06)',
-          borderRadius: 'var(--omni-radius-sm)',
           fontFamily: 'var(--omni-font-mono)',
-          fontSize: '13px',
-          lineHeight: 1.5,
+          fontSize: '12px',
+          color: '#e5e5ea',
           overflowX: 'auto',
         }}
       >
-        <div style={{ fontSize: '11px', color: '#70AAB3', marginBottom: '4px' }}>
-          SCOPE: {record.blastRadius}
-        </div>
-        <code>{record.proposedCommand}</code>
-      </div>
+        {record.proposedCommand}
+      </pre>
 
-      {/* Progressive Disclosure: Expands automatically when confidence < 90% */}
-      {requiresVerification && (
-        <form
-          onSubmit={handlePatchSubmit}
+      {/* Uncertainty Rationale (Expanded or Medium in Omni mode) */}
+      {!compareStandardMode && (isLowConfidence || isMediumConfidence) && (
+        <div
           style={{
-            display: 'flex',
-            flexDirection: surface === 'mobile' ? 'column' : 'row',
-            gap: 'var(--omni-space-2)',
-            marginTop: 'var(--omni-space-1)',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            backgroundColor: isLowConfidence
+              ? 'rgba(245, 158, 11, 0.08)'
+              : 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255,255,255,0.07)',
+            fontSize: '13px',
+            color: '#d1d1d6',
+            lineHeight: 1.45,
           }}
         >
+          <strong style={{ color: isLowConfidence ? '#fbbf24' : '#f5f5f7' }}>
+            Model Uncertainty:
+          </strong>{' '}
+          {record.uncertaintyReason}
+        </div>
+      )}
+
+      {/* Low-Confidence Guardrail Lockout (Desktop/Tablet) */}
+      {!isMobileDrawer && isLowConfidence && (
+        <div
+          style={{
+            padding: '12px',
+            borderRadius: '8px',
+            backgroundColor: '#111214',
+            border: '1px dashed rgba(245, 158, 11, 0.45)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          <label
+            style={{
+              fontFamily: 'var(--omni-font-mono)',
+              fontSize: '11px',
+              color: '#fbbf24',
+            }}
+          >
+            DIRECT EXECUTION LOCKED (&lt;70% CERTAINTY) — TYPE &ldquo;{requiredAckText}&rdquo; TO
+            UNLOCK:
+          </label>
           <input
             type="text"
-            value={commandDraft}
-            onChange={(e) => setCommandDraft(e.target.value)}
-            aria-label="Edit proposed agent command"
+            value={blastAckToken}
+            onChange={(e) => setBlastAckToken(e.target.value)}
+            placeholder={requiredAckText}
             style={{
-              flex: 1,
-              padding: '8px 12px',
-              borderRadius: 'var(--omni-radius-sm)',
-              border: '1px solid rgba(255,255,255,0.16)',
-              backgroundColor: 'var(--omni-bg-elevated)',
-              color: 'var(--omni-text-primary)',
+              padding: '8px 10px',
+              borderRadius: '6px',
+              border: '1px solid rgba(255,255,255,0.14)',
+              backgroundColor: '#1d1d1f',
+              color: '#f5f5f7',
               fontFamily: 'var(--omni-font-mono)',
-              fontSize: '13px',
+              fontSize: '12px',
             }}
           />
-          <button
-            type="submit"
+        </div>
+      )}
+
+      {/* Command Patch Editor */}
+      {!isMobileDrawer && editing && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <textarea
+            rows={2}
+            value={commandDraft}
+            onChange={(e) => setCommandDraft(e.target.value)}
             style={{
-              padding: '8px 16px',
-              borderRadius: 'var(--omni-radius-sm)',
-              border: 'none',
-              backgroundColor: 'var(--omni-accent-primary)',
-              color: '#111214',
-              fontFamily: 'var(--omni-font-sans)',
+              width: '100%',
+              padding: '10px',
+              borderRadius: '8px',
+              border: '1px solid #70AAB3',
+              backgroundColor: '#111214',
+              color: '#f5f5f7',
+              fontFamily: 'var(--omni-font-mono)',
+              fontSize: '12px',
+              resize: 'vertical',
+            }}
+          />
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={handleSaveOverride}
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#70AAB3',
+                color: '#0d1117',
+                fontWeight: 600,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              Apply Patch &amp; Lock Override
+            </button>
+            <button
+              onClick={() => setEditing(false)}
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: '1px solid rgba(255,255,255,0.14)',
+                backgroundColor: 'transparent',
+                color: '#98989d',
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Action Bar: Adapts to Mobile Triage Drawer vs. Desktop/Tablet */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
+        {isMobileDrawer && isLowConfidence ? (
+          <button
+            onClick={handleHandoff}
+            style={{
+              width: '100%',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              border: '1px solid rgba(245, 158, 11, 0.5)',
+              backgroundColor: 'rgba(245, 158, 11, 0.16)',
+              color: '#fbbf24',
               fontWeight: 600,
               fontSize: '13px',
               cursor: 'pointer',
-              whiteSpace: 'nowrap',
             }}
           >
-            Patch & Approve
+            Mobile Guardrail: Lock &amp; Escalate to Desktop Inspector
           </button>
-        </form>
-      )}
+        ) : (
+          <>
+            <button
+              onClick={handleApprove}
+              disabled={!hasAckedBlast || record.state === 'conflict_resolved'}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor:
+                  record.state === 'conflict_resolved'
+                    ? 'rgba(112, 170, 179, 0.25)'
+                    : hasAckedBlast
+                    ? '#70AAB3'
+                    : 'rgba(255,255,255,0.08)',
+                color:
+                  record.state === 'conflict_resolved'
+                    ? '#70AAB3'
+                    : hasAckedBlast
+                    ? '#0d1117'
+                    : '#6e6e73',
+                fontWeight: 600,
+                fontSize: '13px',
+                cursor:
+                  !hasAckedBlast || record.state === 'conflict_resolved'
+                    ? 'not-allowed'
+                    : 'pointer',
+              }}
+            >
+              {record.state === 'conflict_resolved'
+                ? 'Executed'
+                : isLowConfidence
+                ? 'Unlock & Execute'
+                : 'Approve & Execute'}
+            </button>
+
+            {!compareStandardMode && !editing && record.state !== 'conflict_resolved' && (
+              <button
+                onClick={() => {
+                  setCommandDraft(record.proposedCommand);
+                  setEditing(true);
+                }}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  backgroundColor: '#111214',
+                  color: '#f5f5f7',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                Edit Command
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </article>
   );
 };

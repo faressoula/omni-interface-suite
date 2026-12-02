@@ -3,9 +3,8 @@ import {
   PlatformSurface,
   TelemetryRecord,
   resolveSpatialDensity,
-  transitionRecord,
 } from './state/omniStateMachine';
-import { OmniTelemetryCard } from './components/OmniTelemetryCard';
+import { AuditEntry, OmniTelemetryCard } from './components/OmniTelemetryCard';
 
 const SURFACE_WIDTHS: Record<PlatformSurface, string> = {
   desktop: '100%',
@@ -65,45 +64,65 @@ export default function App() {
   const [surface, setSurface] = useState<PlatformSurface>('desktop');
   const [queue, setQueue] = useState<TelemetryRecord[]>(INITIAL_QUEUE);
   const [selectedId, setSelectedId] = useState<string>(INITIAL_QUEUE[1].id);
-  const [confidenceOverride, setConfidenceOverride] = useState<number>(0.62);
-  const [showInspector, setShowInspector] = useState<boolean>(true);
+  const [confidenceOverride, setConfidenceOverride] = useState<number>(INITIAL_QUEUE[1].confidenceScore);
+  const [compareStandardMode, setCompareStandardMode] = useState<boolean>(false);
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
 
   const activeBase = queue.find((r) => r.id === selectedId) ?? queue[0];
   const activeRecord: TelemetryRecord = {
     ...activeBase,
     confidenceScore: confidenceOverride,
     state:
-      activeBase.state === 'human_override'
-        ? 'human_override'
+      activeBase.state === 'human_override' || activeBase.state === 'conflict_resolved'
+        ? activeBase.state
         : confidenceOverride < 0.7
         ? 'low_confidence'
         : 'idle',
     activeSurface: surface,
   };
 
-  const activeDensity = resolveSpatialDensity(activeRecord.state, activeRecord.confidenceScore);
+  const activeDensity = compareStandardMode
+    ? 'compact'
+    : resolveSpatialDensity(activeRecord.state, activeRecord.confidenceScore);
 
   const handleSelectItem = (item: TelemetryRecord) => {
     setSelectedId(item.id);
     setConfidenceOverride(item.confidenceScore);
   };
 
-  const handleEscalateToDesktop = () => {
-    const updated = transitionRecord(activeRecord, {
-      type: 'HANDOFF_SURFACE',
-      targetSurface: 'desktop',
-      sessionId: 'mobile-triage-04 -> desktop-ops-01',
-    });
+  const handleRecordCommitted = (updated: TelemetryRecord, entry: AuditEntry) => {
+    setQueue((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setConfidenceOverride(updated.confidenceScore);
+    setAuditLog((prev) => [entry, ...prev]);
+
+    const nextPending = queue.find(
+      (r) => r.id !== updated.id && r.state !== 'conflict_resolved' && r.state !== 'human_override'
+    );
+    if (nextPending) {
+      setSelectedId(nextPending.id);
+      setConfidenceOverride(nextPending.confidenceScore);
+    }
+  };
+
+  const handleEscalateSurface = (updated: TelemetryRecord) => {
     setQueue((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     setSurface('desktop');
-    setShowInspector(true);
+    setCompareStandardMode(false);
+    setAuditLog((prev) => [
+      {
+        id: `${updated.id}-handoff-${Date.now()}`,
+        runId: updated.runId,
+        action: 'SURFACE_ESCALATION',
+        detail: `Locked session (${updated.lockedBySession}) & escalated to desktop`,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+      ...prev,
+    ]);
   };
 
   const gridTemplateColumns =
     surface === 'desktop'
-      ? showInspector
-        ? '260px minmax(0, 1fr) 300px'
-        : '260px minmax(0, 1fr)'
+      ? '260px minmax(0, 1fr) 300px'
       : surface === 'tablet'
       ? '240px minmax(0, 1fr)'
       : '1fr';
@@ -124,7 +143,7 @@ export default function App() {
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'space-between',
-          alignItems: 'flex-end',
+          alignItems: 'center',
           gap: '16px',
           marginBottom: '20px',
         }}
@@ -138,28 +157,48 @@ export default function App() {
               marginBottom: '4px',
             }}
           >
-            omni-interface-suite // cross-surface-orchestrator
+            omni-interface-suite // risk-calibrated-orchestrator
           </div>
           <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Agent Execution & Spatial Density Workbench
+            Agent Execution &amp; Spatial Density Workbench
           </h1>
         </div>
 
-        <button
-          onClick={() => setShowInspector((v) => !v)}
-          style={{
-            padding: '7px 12px',
-            borderRadius: '8px',
-            border: '1px solid rgba(255,255,255,0.14)',
-            backgroundColor: '#1d1d1f',
-            color: '#f5f5f7',
-            fontFamily: 'var(--omni-font-mono)',
-            fontSize: '12px',
-            cursor: 'pointer',
-          }}
-        >
-          {showInspector ? 'Hide Token Inspector' : 'Show Token Inspector'}
-        </button>
+        {/* Before vs After Comparison Toggle */}
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button
+            onClick={() => setCompareStandardMode(false)}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '8px',
+              border: '1px solid',
+              borderColor: !compareStandardMode ? '#70AAB3' : 'rgba(255,255,255,0.12)',
+              backgroundColor: !compareStandardMode ? 'rgba(112, 170, 179, 0.14)' : '#1d1d1f',
+              color: !compareStandardMode ? '#70AAB3' : '#f5f5f7',
+              fontFamily: 'var(--omni-font-mono)',
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            Omni Adaptive
+          </button>
+          <button
+            onClick={() => setCompareStandardMode(true)}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '8px',
+              border: '1px solid',
+              borderColor: compareStandardMode ? '#fbbf24' : 'rgba(255,255,255,0.12)',
+              backgroundColor: compareStandardMode ? 'rgba(245, 158, 11, 0.14)' : '#1d1d1f',
+              color: compareStandardMode ? '#fbbf24' : '#f5f5f7',
+              fontFamily: 'var(--omni-font-mono)',
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            Standard UI (Static)
+          </button>
+        </div>
       </header>
 
       {/* Dual-Axis Controls */}
@@ -210,23 +249,6 @@ export default function App() {
                 {item}
               </button>
             ))}
-            {surface !== 'desktop' && (
-              <button
-                onClick={handleEscalateToDesktop}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(245, 158, 11, 0.45)',
-                  backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                  color: '#fbbf24',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Lock & Escalate to Desktop
-              </button>
-            )}
           </div>
         </div>
 
@@ -258,7 +280,7 @@ export default function App() {
         </div>
       </section>
 
-      {/* Adaptive Multi-Pane Container */}
+      {/* Adaptive Workspace */}
       <section
         style={{
           maxWidth: SURFACE_WIDTHS[surface],
@@ -274,7 +296,7 @@ export default function App() {
             alignItems: 'start',
           }}
         >
-          {/* Pane 1: Queue */}
+          {/* Pane 1: Live Queue */}
           <aside
             style={{
               backgroundColor: '#1d1d1f',
@@ -294,10 +316,11 @@ export default function App() {
                 padding: '2px 4px',
               }}
             >
-              QUEUE ({queue.length})
+              AGENT QUEUE ({queue.length})
             </div>
             {queue.map((item) => {
               const selected = item.id === activeRecord.id;
+              const resolved = item.state === 'conflict_resolved' || item.state === 'human_override';
               return (
                 <button
                   key={item.id}
@@ -315,13 +338,16 @@ export default function App() {
                 >
                   <div
                     style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
                       fontFamily: 'var(--omni-font-mono)',
                       fontSize: '11px',
-                      color: '#70AAB3',
+                      color: resolved ? '#34d399' : '#70AAB3',
                       marginBottom: '2px',
                     }}
                   >
-                    {item.runId} • {Math.round(item.confidenceScore * 100)}%
+                    <span>{item.runId}</span>
+                    <span>{resolved ? item.state : `${Math.round(item.confidenceScore * 100)}%`}</span>
                   </div>
                   <div style={{ fontSize: '13px', fontWeight: 500, lineHeight: 1.35 }}>
                     {item.taskTitle}
@@ -331,18 +357,21 @@ export default function App() {
             })}
           </aside>
 
-          {/* Pane 2: Active Telemetry Card */}
+          {/* Pane 2: Active Execution Card */}
           <div>
             <OmniTelemetryCard
-              key={`${activeRecord.id}-${surface}-${Math.round(confidenceOverride * 100)}`}
+              key={`${activeRecord.id}-${surface}-${compareStandardMode}`}
               initialRecord={activeRecord}
               surface={surface}
               sessionId="desktop-ops-01"
+              compareStandardMode={compareStandardMode}
+              onRecordCommitted={handleRecordCommitted}
+              onEscalateSurface={handleEscalateSurface}
             />
           </div>
 
-          {/* Pane 3: Live Token & State Inspector (Desktop when enabled) */}
-          {surface === 'desktop' && showInspector && (
+          {/* Pane 3: Audit & State Telemetry (Desktop) */}
+          {surface === 'desktop' && (
             <aside
               style={{
                 backgroundColor: '#1d1d1f',
@@ -357,33 +386,32 @@ export default function App() {
                 gap: '10px',
               }}
             >
-              <div style={{ color: '#70AAB3', fontWeight: 600 }}>TOKEN & STATE TELEMETRY</div>
-              <div>surface: {surface}</div>
-              <div>density: {activeDensity}</div>
-              <div>state: {activeRecord.state}</div>
-              <div>session_lock: {activeRecord.lockedBySession ?? 'unlocked'}</div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: '10px',
-                  borderRadius: '8px',
-                  backgroundColor: '#111214',
-                  color: '#f5f5f7',
-                  overflowX: 'auto',
-                  lineHeight: 1.45,
-                }}
-              >
-                {JSON.stringify(
-                  {
-                    runId: activeRecord.runId,
-                    confidence: Number(confidenceOverride.toFixed(2)),
-                    density: activeDensity,
-                    lockedBySession: activeRecord.lockedBySession,
-                  },
-                  null,
-                  2
-                )}
-              </pre>
+              <div style={{ color: '#70AAB3', fontWeight: 600 }}>EXECUTION AUDIT LOG</div>
+              {auditLog.length === 0 ? (
+                <div style={{ color: '#6e6e73', lineHeight: 1.45 }}>
+                  No actions committed yet. Approve a task, patch a command, or escalate a mobile
+                  low-confidence item to record state transitions.
+                </div>
+              ) : (
+                auditLog.map((entry) => (
+                  <div
+                    key={entry.id}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      backgroundColor: '#111214',
+                      border: '1px solid rgba(255,255,255,0.06)',
+                      color: '#f5f5f7',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <div style={{ color: '#70AAB3' }}>
+                      {entry.timestamp} • {entry.action}
+                    </div>
+                    <div>{entry.detail}</div>
+                  </div>
+                ))
+              )}
             </aside>
           )}
         </div>
