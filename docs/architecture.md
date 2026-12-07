@@ -28,7 +28,9 @@ The existing `src/state/omniStateMachine.ts` continues to guard the confidence-b
 
 `src/state/mcpServerRegistry.ts` validates and stores server name, HTTP(S) URL, transport, and enabled state under the separate `omni.mcp-servers.v1` local-storage key. The registry is deliberately separate from portable review handoffs. It is not synchronized or migrated between devices.
 
-`src/components/McpServerManager.tsx` uses the official MCP TypeScript SDK for Streamable HTTP and legacy SSE connections. Connecting performs MCP initialization and `tools/list`; the runtime status and returned tool names/descriptions are not persisted and reset to Not connected after reload. Disabling closes the current connection. No MCP tool execution, credential configuration, or stdio transport is implemented. Servers must be reachable from the browser and permit cross-origin requests.
+`src/components/McpServerManager.tsx` uses the official MCP TypeScript SDK for Streamable HTTP and legacy SSE connections. Connecting performs MCP initialization and `tools/list`; each request is limited to 12 seconds and the combined connection/discovery operation to 45 seconds. Network errors, request timeouts, HTTP 408/429, and server 5xx errors get at most three attempts with bounded backoff; authorization and other client errors are not retried. A manual health check sends MCP `ping` with a 12-second request timeout.
+
+Runtime status, connection diagnostics, and returned tool names/descriptions are not persisted and reset to Not connected after reload. Disabling closes the current connection. No MCP tool execution, credential configuration, or stdio transport is implemented. Servers must be reachable from the browser and permit cross-origin requests.
 
 ## Figma and creative QA status
 

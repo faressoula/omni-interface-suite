@@ -8,6 +8,13 @@ import {
   saveMcpServers,
   validateMcpServerInput,
 } from '../state/mcpServerRegistry';
+import {
+  MCP_CONNECTION_TIMEOUT_MS,
+  MCP_MAX_CONNECTION_ATTEMPTS,
+  MCP_REQUEST_TIMEOUT_MS,
+  McpConnectionFailure,
+  retryMcpOperation,
+} from '../state/mcpConnection';
 
 type ConnectionStatus = 'not_connected' | 'connected' | 'error';
 
@@ -20,10 +27,17 @@ interface ConnectionState {
   status: ConnectionStatus;
   tools: ToolSummary[];
   error?: string;
+  attemptCount: number;
+  lastAttemptAt: string | null;
+  lastConnectedAt: string | null;
+  connectionDurationMs: number | null;
+  lastHealthCheckAt: string | null;
+  healthLatencyMs: number | null;
 }
 
 interface ActiveConnection {
-  client: Client;
+  client: Client | null;
+  controller: AbortController;
   generation: number;
 }
 
@@ -51,13 +65,35 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The MCP server connection failed.';
 }
 
-async function listAllTools(client: Client): Promise<ToolSummary[]> {
+function abortError(): Error {
+  const error = new Error('The MCP connection attempt was cancelled.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function emptyConnectionState(): ConnectionState {
+  return {
+    status: 'not_connected',
+    tools: [],
+    attemptCount: 0,
+    lastAttemptAt: null,
+    lastConnectedAt: null,
+    connectionDurationMs: null,
+    lastHealthCheckAt: null,
+    healthLatencyMs: null,
+  };
+}
+
+async function listAllTools(client: Client, signal: AbortSignal): Promise<ToolSummary[]> {
   const tools: ToolSummary[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
 
   for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
-    const page = await client.listTools(cursor ? { cursor } : undefined);
+    const page = await client.listTools(
+      cursor ? { cursor } : undefined,
+      { timeout: MCP_REQUEST_TIMEOUT_MS, signal }
+    );
     tools.push(
       ...page.tools.map((tool) => ({
         name: tool.name,
@@ -94,6 +130,7 @@ export function McpServerManager() {
   const [registryError, setRegistryError] = useState<string | null>(initial.error);
   const [connectionStates, setConnectionStates] = useState<Record<string, ConnectionState>>({});
   const [connectingIds, setConnectingIds] = useState<Set<string>>(new Set());
+  const [pingingIds, setPingingIds] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
   const [serverName, setServerName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
@@ -110,8 +147,11 @@ export function McpServerManager() {
   const isCurrent = (id: string, generation: number): boolean =>
     generations.current.get(id) === generation;
 
-  const updateConnection = (id: string, state: ConnectionState) => {
-    setConnectionStates((previous) => ({ ...previous, [id]: state }));
+  const updateConnection = (id: string, patch: Partial<ConnectionState>) => {
+    setConnectionStates((previous) => ({
+      ...previous,
+      [id]: { ...emptyConnectionState(), ...previous[id], ...patch },
+    }));
   };
 
   const persistServers = (next: McpServerDefinition[]): boolean => {
@@ -130,13 +170,14 @@ export function McpServerManager() {
     const generation = nextGeneration(id);
     const active = activeConnections.current.get(id);
     activeConnections.current.delete(id);
+    active?.controller.abort();
     setConnectingIds((previous) => {
       const next = new Set(previous);
       next.delete(id);
       return next;
     });
-    updateConnection(id, { status: 'not_connected', tools: [] });
-    if (active) {
+    updateConnection(id, { status: 'not_connected', tools: [], error: undefined });
+    if (active?.client) {
       try {
         await active.client.close();
       } catch (error) {
@@ -151,66 +192,180 @@ export function McpServerManager() {
     if (!server.enabled || registryError) return;
     await closeConnection(server.id);
     const generation = nextGeneration(server.id);
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const attemptedAt = new Date(startedAt).toISOString();
+    let timedOut = false;
+    let attemptCount = 0;
+    const cleanupErrors: string[] = [];
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, MCP_CONNECTION_TIMEOUT_MS);
+    activeConnections.current.set(server.id, { client: null, controller, generation });
     setConnectingIds((previous) => new Set(previous).add(server.id));
-    updateConnection(server.id, { status: 'not_connected', tools: [] });
-    let client: Client | null = null;
+    updateConnection(server.id, {
+      status: 'not_connected',
+      tools: [],
+      error: undefined,
+      attemptCount: 0,
+      lastAttemptAt: attemptedAt,
+      connectionDurationMs: null,
+    });
     try {
-      const created = await createClient(server);
-      client = created.client;
-      if (!isCurrent(server.id, generation)) {
-        await client.close();
-        return;
-      }
-      const connectionClient = client;
-      activeConnections.current.set(server.id, { client: connectionClient, generation });
-      connectionClient.onclose = () => {
-        if (activeConnections.current.get(server.id)?.client === connectionClient) {
-          activeConnections.current.delete(server.id);
-        }
-        if (isCurrent(server.id, generation)) {
-          updateConnection(server.id, { status: 'not_connected', tools: [] });
-        }
-      };
-      connectionClient.onerror = (error) => {
-        if (isCurrent(server.id, generation)) {
-          updateConnection(server.id, { status: 'error', tools: [], error: error.message });
-        }
-      };
+      const { value, attempts } = await retryMcpOperation(
+        async () => {
+          const created = await createClient(server);
+          const attemptClient = created.client;
+          if (!isCurrent(server.id, generation) || controller.signal.aborted) {
+            await attemptClient.close();
+            throw abortError();
+          }
+          activeConnections.current.set(server.id, { client: attemptClient, controller, generation });
+          let initialized = false;
+          attemptClient.onclose = () => {
+            if (activeConnections.current.get(server.id)?.client === attemptClient) {
+              activeConnections.current.delete(server.id);
+              if (isCurrent(server.id, generation)) {
+                updateConnection(server.id, {
+                  status: 'not_connected',
+                  tools: [],
+                  error: undefined,
+                });
+              }
+            }
+          };
+          attemptClient.onerror = (error) => {
+            if (
+              initialized &&
+              isCurrent(server.id, generation) &&
+              activeConnections.current.get(server.id)?.client === attemptClient
+            ) {
+              updateConnection(server.id, { status: 'error', tools: [], error: error.message });
+            }
+          };
 
-      await connectionClient.connect(created.transport);
-      const tools = await listAllTools(connectionClient);
+          try {
+            await attemptClient.connect(created.transport, {
+              timeout: MCP_REQUEST_TIMEOUT_MS,
+              signal: controller.signal,
+            });
+            const tools = await listAllTools(attemptClient, controller.signal);
+            if (!isCurrent(server.id, generation) || controller.signal.aborted) {
+              await attemptClient.close();
+              throw abortError();
+            }
+            initialized = true;
+            return { client: attemptClient, tools };
+          } catch (error) {
+            if (activeConnections.current.get(server.id)?.client === attemptClient) {
+              activeConnections.current.set(server.id, { client: null, controller, generation });
+            }
+            try {
+              await attemptClient.close();
+            } catch (closeError) {
+              cleanupErrors.push(errorMessage(closeError));
+            }
+            throw error;
+          }
+        },
+        controller.signal,
+        (attempt) => {
+          attemptCount = attempt;
+          if (isCurrent(server.id, generation)) {
+            updateConnection(server.id, {
+              status: 'not_connected',
+              tools: [],
+              attemptCount: attempt,
+              lastAttemptAt: new Date().toISOString(),
+            });
+          }
+        }
+      );
       if (!isCurrent(server.id, generation)) {
-        await connectionClient.close();
+        await value.client.close();
         return;
       }
-      activeConnections.current.set(server.id, { client: connectionClient, generation });
-      updateConnection(server.id, { status: 'connected', tools });
+      activeConnections.current.set(server.id, { client: value.client, controller, generation });
+      updateConnection(server.id, {
+        status: 'connected',
+        tools: value.tools,
+        error: undefined,
+        attemptCount: attempts,
+        lastConnectedAt: new Date().toISOString(),
+        connectionDurationMs: Date.now() - startedAt,
+      });
     } catch (error) {
       if (isCurrent(server.id, generation)) {
         updateConnection(server.id, {
           status: 'error',
           tools: [],
-          error: errorMessage(error),
+          error: `${timedOut
+            ? `Connection and tool discovery timed out after ${Math.round(MCP_CONNECTION_TIMEOUT_MS / 1000)} seconds.`
+            : errorMessage(error)}${cleanupErrors.length ? ` Cleanup warning: ${cleanupErrors.join('; ')}` : ''}`,
+          attemptCount: error instanceof McpConnectionFailure ? error.attempts : attemptCount,
+          connectionDurationMs: Date.now() - startedAt,
         });
       }
-      if (client) {
+      const active = activeConnections.current.get(server.id);
+      if (active?.generation === generation) {
+        activeConnections.current.delete(server.id);
+      }
+      if (active?.client) {
         try {
-          await client.close();
+          await active.client.close();
         } catch (closeError) {
           if (isCurrent(server.id, generation)) {
             updateConnection(server.id, {
-              status: 'error',
-              tools: [],
               error: `${errorMessage(error)}; closing the failed connection also failed: ${errorMessage(closeError)}`,
             });
           }
         }
       }
     } finally {
+      window.clearTimeout(timeout);
       if (isCurrent(server.id, generation)) {
         setConnectingIds((previous) => {
           const next = new Set(previous);
           next.delete(server.id);
+          return next;
+        });
+      }
+    }
+  };
+
+  const checkServerHealth = async (serverId: string): Promise<void> => {
+    const active = activeConnections.current.get(serverId);
+    if (!active?.client || pingingIds.has(serverId)) return;
+    const { client, controller, generation } = active;
+    const startedAt = Date.now();
+    const checkedAt = new Date(startedAt).toISOString();
+    setPingingIds((previous) => new Set(previous).add(serverId));
+    try {
+      await client.ping({ timeout: MCP_REQUEST_TIMEOUT_MS, signal: controller.signal });
+      if (isCurrent(serverId, generation) && activeConnections.current.get(serverId)?.client === client) {
+        updateConnection(serverId, {
+          status: 'connected',
+          error: undefined,
+          lastHealthCheckAt: checkedAt,
+          healthLatencyMs: Date.now() - startedAt,
+        });
+      }
+    } catch (error) {
+      if (isCurrent(serverId, generation) && activeConnections.current.get(serverId)?.client === client) {
+        updateConnection(serverId, {
+          status: 'error',
+          tools: [],
+          error: `Health check failed: ${errorMessage(error)}`,
+          lastHealthCheckAt: checkedAt,
+          healthLatencyMs: Date.now() - startedAt,
+        });
+      }
+    } finally {
+      if (isCurrent(serverId, generation)) {
+        setPingingIds((previous) => {
+          const next = new Set(previous);
+          next.delete(serverId);
           return next;
         });
       }
@@ -272,6 +427,8 @@ export function McpServerManager() {
       }
       for (const [id, active] of activeConnections.current) {
         activeConnections.current.delete(id);
+        active.controller.abort();
+        if (!active.client) continue;
         void active.client.close().catch((error: unknown) => {
           console.error('Could not close the MCP connection during cleanup.', error);
         });
@@ -301,10 +458,10 @@ export function McpServerManager() {
           <div className="creative-list">
             {servers.map((server) => {
               const connection = connectionStates[server.id] ?? {
-                status: 'not_connected' as const,
-                tools: [],
+                ...emptyConnectionState(),
               };
               const pending = connectingIds.has(server.id);
+              const pinging = pingingIds.has(server.id);
               const statusLabel = connection.status === 'not_connected'
                 ? 'Not connected'
                 : connection.status === 'connected'
@@ -321,6 +478,25 @@ export function McpServerManager() {
                   </div>
                   <p className="mcp-server-url">{server.url}</p>
                   <p className="mcp-server-enabled">Server {server.enabled ? 'enabled' : 'disabled'}</p>
+                  {connection.attemptCount > 0 && (
+                    <p className="mcp-server-diagnostics">
+                      Last attempt: {connection.lastAttemptAt
+                        ? new Date(connection.lastAttemptAt).toLocaleTimeString()
+                        : 'time unavailable'} · {connection.attemptCount} of {MCP_MAX_CONNECTION_ATTEMPTS}
+                      {connection.connectionDurationMs !== null && ` · ${connection.connectionDurationMs} ms`}
+                    </p>
+                  )}
+                  {connection.lastConnectedAt && (
+                    <p className="mcp-server-diagnostics">
+                      Last connected: {new Date(connection.lastConnectedAt).toLocaleString()}
+                    </p>
+                  )}
+                  {connection.lastHealthCheckAt && (
+                    <p className="mcp-server-diagnostics">
+                      Health check: {new Date(connection.lastHealthCheckAt).toLocaleTimeString()}
+                      {connection.healthLatencyMs !== null && ` · ${connection.healthLatencyMs} ms`}
+                    </p>
+                  )}
                   {connection.error && <p className="mcp-server-error" role="alert">{connection.error}</p>}
                   <div className="omni-button-row">
                     {!server.enabled ? (
@@ -339,7 +515,13 @@ export function McpServerManager() {
                           disabled={Boolean(registryError) || pending}
                           onClick={() => void connectServer(server)}
                         >
-                          {pending ? 'Connecting…' : connection.status === 'connected' ? 'Reconnect' : 'Connect'}
+                          {pending
+                            ? `Connecting (${connection.attemptCount}/${MCP_MAX_CONNECTION_ATTEMPTS})…`
+                            : connection.status === 'connected'
+                              ? 'Reconnect'
+                              : connection.status === 'error'
+                                ? 'Retry'
+                                : 'Connect'}
                         </button>
                         <button
                           type="button"
@@ -349,9 +531,18 @@ export function McpServerManager() {
                           Disable
                         </button>
                         {connection.status === 'connected' && (
-                          <button type="button" onClick={() => void closeConnection(server.id)}>
-                            Disconnect
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={pinging}
+                              onClick={() => void checkServerHealth(server.id)}
+                            >
+                              {pinging ? 'Checking…' : 'Check health'}
+                            </button>
+                            <button type="button" onClick={() => void closeConnection(server.id)}>
+                              Disconnect
+                            </button>
+                          </>
                         )}
                       </>
                     )}
@@ -381,9 +572,10 @@ export function McpServerManager() {
         <div className="creative-connection-banner">
           <strong>Connection scope</strong>
           <span>
-            Omni only initializes the server and requests its tool list; it does not execute tools.
-            No authentication settings are configured. The server must be reachable from this browser
-            and allow cross-origin requests (CORS).
+            Omni initializes the server, lists its tools, and can send an explicit ping; it does not
+            execute tools. Transient network and server errors are retried up to three times. No
+            authentication settings are configured; the server must be reachable from this browser and
+            allow cross-origin requests (CORS).
           </span>
         </div>
       </div>
@@ -425,8 +617,9 @@ export function McpServerManager() {
           {formError && <p className="mcp-server-error" role="alert">{formError}</p>}
           <button type="submit" disabled={Boolean(registryError)}>Add server</button>
           <p className="creative-connection-note">
-            Server URLs and enabled state are saved in this browser. Live status and tool lists are
-            session-only and reset to Not connected when the page reloads.
+            Server URLs and enabled state are saved in this browser. Live status, connection diagnostics,
+            and tool lists are session-only and reset to Not connected when the page reloads. Each
+            connection attempt is bounded to 45 seconds; individual MCP requests time out after 12 seconds.
           </p>
         </form>
       </div>
