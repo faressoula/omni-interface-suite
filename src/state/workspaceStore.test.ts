@@ -142,9 +142,9 @@ describe('workspace persistence', () => {
     const storage = new MemoryStorage();
     storage.setItem(
       WORKSPACE_STORAGE_KEY,
-      '{"schemaVersion":1,"activeSurface":"desktop","audit":[],"records":[]}'
+      '{"schemaVersion":1,"activeSurface":"desktop","audit":[],"records":[{}]}'
     );
-    expect(() => loadWorkspace(storage)).toThrow('non-empty JSON array');
+    expect(() => loadWorkspace(storage)).toThrow('"id" must be a non-empty string');
 
     const failingStorage: KeyValueStorage = {
       getItem: () => null,
@@ -155,5 +155,30 @@ describe('workspace persistence', () => {
     expect(() => saveWorkspace(failingStorage, createWorkspaceSnapshot([record]))).toThrow(
       'quota exceeded'
     );
+  });
+
+  it('migrates the previous review-only workspace without dropping its records or audit', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      'omni-supervisor.workspace.v1',
+      JSON.stringify({
+        schemaVersion: 1,
+        activeSurface: 'mobile',
+        records: [record],
+        audit: [],
+      })
+    );
+
+    const migrated = loadWorkspace(storage);
+    expect(migrated).toMatchObject({
+      schemaVersion: 2,
+      activeSurface: 'mobile',
+      records: [{ id: record.id }],
+      projects: [],
+      tasks: [],
+      agents: [],
+      runs: [],
+    });
+    expect(storage.getItem(WORKSPACE_STORAGE_KEY)).not.toBeNull();
   });
 });

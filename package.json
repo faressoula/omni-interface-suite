@@ -1,7 +1,7 @@
 {
   "name": "omni-interface-suite",
   "version": "1.1.0",
-  "description": "Local demo for reviewing AI agent confidence, decisions, and portable handoffs.",
+  "description": "Creative production workspace foundations with human-reviewed agent workflows.",
   "private": true,
   "type": "module",
   "scripts": {

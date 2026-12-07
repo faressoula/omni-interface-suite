@@ -1,3 +1,11 @@
+import type {
+  AgentProfile,
+  AgentRun,
+  CreativeProject,
+  ProductionAuditAction,
+  ProductionTask,
+} from './productionWorkspace';
+
 export type PlatformSurface = 'desktop' | 'tablet' | 'mobile';
 
 export type InferenceState =
@@ -31,7 +39,8 @@ export type AuditAction =
   | 'OVERRIDE_APPLIED'
   | 'HANDOFF_SENT'
   | 'HANDOFF_RECEIVED'
-  | 'SESSION_RESUMED';
+  | 'SESSION_RESUMED'
+  | ProductionAuditAction;
 
 export interface AuditEntry {
   id: string;
@@ -45,12 +54,21 @@ export interface AuditEntry {
   detail: string;
   timestamp: string;
   targetSurface?: PlatformSurface;
+  projectId?: string;
+  taskId?: string;
+  agentId?: string;
+  agentRunId?: string;
+  entityRevision?: number;
 }
 
 export interface WorkspaceSnapshot {
-  schemaVersion: 1;
+  schemaVersion: 2;
   activeSurface: PlatformSurface;
   records: TelemetryRecord[];
+  projects: CreativeProject[];
+  tasks: ProductionTask[];
+  agents: AgentProfile[];
+  runs: AgentRun[];
   audit: AuditEntry[];
 }
 
@@ -115,6 +133,9 @@ function requireRecord(
   }
   if (!Number.isInteger(event.expectedRevision) || event.expectedRevision !== record.revision) {
     throw new Error('This run changed in another session. Reload it before making a decision.');
+  }
+  if (snapshot.audit.some((entry) => entry.id === event.eventId)) {
+    throw new Error('This review event has already been recorded.');
   }
   if (record.state === 'human_override' || record.state === 'conflict_resolved') {
     throw new Error('This run already has a final human decision.');
@@ -267,6 +288,9 @@ export function appendSessionResumed(
 ): WorkspaceSnapshot {
   if (!sessionId.trim() || !eventId.trim() || !Number.isFinite(Date.parse(timestamp))) {
     throw new Error('The resumed session event is missing valid session or timestamp information.');
+  }
+  if (snapshot.audit.some((entry) => entry.id === eventId)) {
+    throw new Error('This session event has already been recorded.');
   }
   const event: BaseReviewEvent = {
     recordId: '',

@@ -1,19 +1,35 @@
-# Implementation notes
+# Omni Interface Suite architecture
 
-## Review state
+## Application boundary
 
-`src/state/omniStateMachine.ts` defines the proposal record, density rules, and the transition function for approvals, overrides, and handoffs. A review action carries the record revision it was based on. The transition rejects stale revisions, final decisions, invalid confidence values, empty or unchanged overrides, approval of a streaming proposal, and low-confidence approvals without a desktop review and exact impact-scope acknowledgement. Human decisions do not alter agent confidence.
+The existing Vite, React, TypeScript, state-machine, and browser-persistence architecture remains the product foundation. The production workspace is the default view; the existing confidence-aware Agent review view remains available. No second application or external service is introduced.
 
-`src/state/workspaceStore.ts` validates persisted snapshots and handoff files. The browser stores one versioned workspace under `omni-supervisor.workspace.v1`. The event list has a sequence and previous-event reference; it is retained in full and exported as JSON. This is an application-level audit trail, not a tamper-proof log.
+## Workspace schema and persistence
 
-## Handoff
+`src/state/workspaceStore.ts` validates and stores versioned snapshots under `omni-supervisor.workspace.v2`. It migrates the former review-only `workspace.v1` snapshot while retaining its records and audit history. A snapshot contains:
 
-A handoff is a full JSON snapshot containing the current queue and audit history. Sending records the target surface and run revision. The receiver accepts it only when its saved event history is a prefix of the incoming history, the queue matches, and the single pending handoff is addressed to the selected surface and has not changed since sending. Acceptance appends a receipt event. Invalid, stale, and divergent packages are rejected without applying the incoming state.
+- creative projects with revisioned context entries and an optional Figma reference;
+- production tasks with a project, brief, delivery constraints, status, revision, and assigned profile;
+- registered specialist profiles;
+- agent runs with provider/trace identifiers, a frozen input snapshot, ordered execution records, output artifacts, and proposed changes;
+- the earlier engineering-review records and a shared ordered audit.
 
-The file must be transferred by the operator. There is no backend, account, network synchronization, or cross-device lock. Surface selection in the UI is a responsive preview, not device detection.
+Project context and task/profile configuration are real operator-supplied workspace data. The initial creative workspace has no seeded projects, agent profiles, or agent runs. Existing engineering proposals remain explicitly labeled sample review fixtures.
 
-## Browser behavior
+## State transitions and provenance
 
-Existing workspace state survives reloads in the same browser profile. A restored session with prior review activity appends a `SESSION_RESUMED` event. A storage failure is shown in the UI and disables decisions and handoffs. Local storage can be cleared, edited, or exhausted; the event history is not cryptographically protected.
+`src/state/productionWorkspace.ts` owns revision-checked project, context, Figma-reference, task, profile, run, and human-review transitions. An agent profile is only a local role definition. Run-start recording requires provider, provider-execution, trace, task-assignment, and initial execution-event identifiers. Run completion requires output artifact identifiers/locations, provider artifact identifiers, execution history, and artifact-linked proposed changes. The run freezes project context, task constraints, and profile instructions as the inputs recorded at start. Approval and change requests are human decisions and append audit events.
 
-The sample scenarios are fixture data. The application records decisions but never executes the agent's proposed command.
+`AgentExecutionAdapter` defines the future provider boundary and receives the captured input snapshot. No adapter is registered in the current app, so the UI cannot start runs and does not render simulated execution. Failing runs retain their provider trace and final execution event; they do not claim to have generated deliverables.
+
+The existing `src/state/omniStateMachine.ts` continues to guard the confidence-based review workflow, optimistic revisions, approvals, overrides, and portable review handoffs. Both production and review events use the same local ordered audit history.
+
+## Figma and creative QA status
+
+The current Figma field validates and saves supported HTTPS design, file, board, or prototype URLs as project references. It does not retrieve Figma metadata, assets, pages, or node data. Recorded run input snapshots retain the reference and explicitly do not claim fetched context.
+
+No automated creative QA is implemented. Brand, typography, color, dimensions, spelling, missing assets, product facts, and delivery requirements remain planned checks. No automated or provider operation modifies Figma or other creative work in this version.
+
+## Operational limits
+
+Persistence is browser-local and not synchronized or encrypted. Revision checks detect stale updates against the latest saved workspace but do not provide distributed transactions or server-side locking. Audit entries are application history, not cryptographic proof. External integrations require explicit provider/authentication work before they can be described as connected.
