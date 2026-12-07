@@ -825,6 +825,137 @@ select:focus-visible {
   line-height: 1.45;
 }
 
+.mcp-runner,
+.mcp-invocation-history {
+  grid-column: 1 / -1;
+}
+
+.mcp-runner-description,
+.mcp-runner-hints,
+.mcp-runner-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mcp-runner-description,
+.mcp-runner-hints {
+  color: var(--muted);
+}
+
+.mcp-runner-notice {
+  color: var(--accent);
+}
+
+.mcp-schema,
+.mcp-invocation-record details {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #10151b;
+}
+
+.mcp-schema summary,
+.mcp-invocation-record summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.mcp-schema pre,
+.mcp-invocation-review pre,
+.mcp-invocation-record pre {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: #0b0f14;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mcp-invocation-review {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #131a22;
+}
+
+.mcp-invocation-review h4 {
+  margin: 0;
+}
+
+.mcp-invocation-review dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.mcp-invocation-review dt {
+  color: var(--muted);
+}
+
+.mcp-invocation-review dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mcp-confirmation input {
+  margin: 2px 0 0;
+}
+
+.mcp-invocation-record {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #151b22;
+}
+
+.mcp-invocation-record > p,
+.mcp-invocation-record > small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.status-succeeded {
+  color: var(--accent);
+  background: #203735;
+}
+
+.status-failed,
+.status-interrupted {
+  color: var(--danger);
+  background: #301f24;
+}
+
+.status-running {
+  color: var(--warning);
+  background: #352c1e;
+}
+
 .creative-run .omni-section-heading > div {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 export const MCP_REQUEST_TIMEOUT_MS = 12_000;
 export const MCP_CONNECTION_TIMEOUT_MS = 45_000;
+export const MCP_TOOL_CALL_TIMEOUT_MS = 60_000;
 export const MCP_MAX_CONNECTION_ATTEMPTS = 3;
 
 const RETRY_DELAYS_MS = [500, 1_500] as const;

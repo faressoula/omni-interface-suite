@@ -432,7 +432,7 @@ export function CreativeWorkspace({
         </div>
       )}
       <div hidden={tab !== 'mcp'}>
-        <McpServerManager />
+        <McpServerManager projects={workspace.projects} />
       </div>
     </section>
   );
