@@ -8,6 +8,7 @@ import {
   WorkspaceSnapshot,
 } from './state/omniStateMachine';
 import { OmniTelemetryCard } from './components/OmniTelemetryCard';
+import { CreativeWorkspace } from './components/CreativeWorkspace';
 import {
   createWorkspaceSnapshot,
   loadWorkspace,
@@ -16,6 +17,17 @@ import {
   saveWorkspace,
   WORKSPACE_STORAGE_KEY,
 } from './state/workspaceStore';
+import {
+  addProjectContext,
+  assignTask,
+  createProductionTask,
+  createProject,
+  ProjectContextKind,
+  ProductionEventMetadata,
+  registerAgentProfile,
+  reviewAgentRun,
+  setProjectFigmaReference,
+} from './state/productionWorkspace';
 
 const INITIAL_RECORDS: TelemetryRecord[] = [
   {
@@ -112,6 +124,7 @@ export default function App() {
   const [boot] = useState(initialSession);
   const [workspace, setWorkspace] = useState(boot.workspace);
   const [persistenceError, setPersistenceError] = useState<string | null>(boot.error);
+  const [activeView, setActiveView] = useState<'production' | 'review'>('production');
   const [selectedId, setSelectedId] = useState('run-canary-482');
   const [targetSurface, setTargetSurface] = useState<PlatformSurface>(
     boot.workspace.activeSurface === 'desktop' ? 'tablet' : 'desktop'
@@ -205,6 +218,115 @@ export default function App() {
       return false;
     }
   };
+
+  const productionMetadata = (): ProductionEventMetadata => ({
+    sessionId,
+    eventId: createId('event'),
+    timestamp: new Date().toISOString(),
+  });
+
+  const commitProductionMutation = (
+    transition: (snapshot: WorkspaceSnapshot) => WorkspaceSnapshot
+  ): WorkspaceSnapshot | null => {
+    if (persistenceError) return null;
+    try {
+      const latest = loadWorkspace(window.localStorage);
+      if (!latest) throw new Error('The saved workspace is missing. Reload the page to recover.');
+      const next = transition(latest);
+      if (!persistSnapshot(next)) return null;
+      setFeedback({ type: 'success', message: `${next.audit[next.audit.length - 1].action.replace(/_/g, ' ')} recorded.` });
+      return next;
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'The production action was not applied.',
+      });
+      return null;
+    }
+  };
+
+  const handleCreateProject = (input: { name: string; description: string }): string | null => {
+    const id = createId('project');
+    return commitProductionMutation((latest) =>
+      createProject(latest, { ...input, id }, productionMetadata())
+    ) ? id : null;
+  };
+
+  const handleAddContext = (
+    projectId: string,
+    revision: number,
+    item: { kind: ProjectContextKind; title: string; content: string; sourceName: string | null }
+  ): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        addProjectContext(
+          latest,
+          { projectId, expectedRevision: revision, item: { ...item, id: createId('context') } },
+          productionMetadata()
+        )
+      )
+    );
+
+  const handleSaveFigmaReference = (projectId: string, revision: number, url: string): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        setProjectFigmaReference(
+          latest,
+          { projectId, expectedRevision: revision, url },
+          productionMetadata()
+        )
+      )
+    );
+
+  const handleCreateTask = (input: {
+    projectId: string;
+    title: string;
+    brief: string;
+    deliverableConstraints: string;
+  }): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        createProductionTask(latest, { ...input, id: createId('task') }, productionMetadata())
+      )
+    );
+
+  const handleAssignTask = (
+    taskId: string,
+    revision: number,
+    agentId: string | null
+  ): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        assignTask(latest, { taskId, expectedRevision: revision, agentId }, productionMetadata())
+      )
+    );
+
+  const handleRegisterAgent = (input: {
+    name: string;
+    specialty: string;
+    instructions: string;
+  }): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        registerAgentProfile(latest, { ...input, id: createId('agent') }, productionMetadata())
+      )
+    );
+
+  const handleReviewRun = (
+    runId: string,
+    revision: number,
+    decision: 'approve' | 'request_changes',
+    feedback: string
+  ): boolean =>
+    Boolean(
+      commitProductionMutation((latest) =>
+        reviewAgentRun(
+          latest,
+          { runId, expectedRevision: revision, decision, feedback },
+          productionMetadata()
+        )
+      )
+    );
 
   const commitReviewEvent = (
     event: Parameters<typeof applyReviewEvent>[1]
@@ -335,7 +457,7 @@ export default function App() {
   const exportAudit = () => {
     try {
       downloadJson('omni-review-audit.json', {
-        schemaVersion: 1,
+        schemaVersion: 2,
         exportedAt: new Date().toISOString(),
         events: workspace.audit,
       });
@@ -352,10 +474,10 @@ export default function App() {
     <main className="omni-app">
       <header className="omni-header">
         <div>
-          <p className="omni-eyebrow">AI agent review workspace</p>
+          <p className="omni-eyebrow">Agentic creative production workspace</p>
           <h1>Omni Interface Suite</h1>
           <p className="omni-subtitle">
-            Inspect agent confidence, review proposals, and record a human decision.
+            Organize creative work, preserve context, and keep human approval in the loop.
           </p>
         </div>
         <div className="omni-header-actions">
@@ -378,8 +500,8 @@ export default function App() {
 
       {persistenceError && (
         <div className="omni-alert" role="alert">
-          <strong>Persistence unavailable.</strong> {persistenceError} Decisions and handoffs are disabled
-          until the saved session can be written.
+          <strong>Persistence unavailable.</strong> {persistenceError} Workspace changes, decisions, and
+          handoffs are disabled until the saved session can be written.
         </div>
       )}
       {feedback && (
@@ -388,6 +510,41 @@ export default function App() {
         </div>
       )}
 
+      <nav className="omni-view-nav" aria-label="Workspace views">
+        <button
+          type="button"
+          className={activeView === 'production' ? 'is-selected' : ''}
+          aria-pressed={activeView === 'production'}
+          onClick={() => setActiveView('production')}
+        >
+          Creative production
+        </button>
+        <button
+          type="button"
+          className={activeView === 'review' ? 'is-selected' : ''}
+          aria-pressed={activeView === 'review'}
+          onClick={() => setActiveView('review')}
+        >
+          Agent review
+        </button>
+      </nav>
+
+      <div hidden={activeView !== 'production'}>
+        <CreativeWorkspace
+          workspace={workspace}
+          disabled={Boolean(persistenceError)}
+          onCreateProject={handleCreateProject}
+          onAddContext={handleAddContext}
+          onSaveFigmaReference={handleSaveFigmaReference}
+          onCreateTask={handleCreateTask}
+          onAssignTask={handleAssignTask}
+          onRegisterAgent={handleRegisterAgent}
+          onReviewRun={handleReviewRun}
+        />
+      </div>
+
+      {activeView === 'review' && (
+        <>
       <section className="omni-metrics" aria-label="Review summary">
         <div><span>Agent proposals</span><strong>{workspace.records.length}</strong></div>
         <div><span>Needs guardrail review</span><strong>{reviewCount}</strong></div>
@@ -470,6 +627,8 @@ export default function App() {
           />
         </section>
       </div>
+        </>
+      )}
 
       <section className="omni-audit" aria-label="Complete review audit history">
         <div className="omni-section-heading">
@@ -488,9 +647,7 @@ export default function App() {
             {reversedAudit.map((entry) => (
               <li key={entry.id}>
                 <time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString()}</time>
-                <span className="omni-mono">
-                  {entry.runId ?? 'session'} · {entry.action.replace(/_/g, ' ').toLowerCase()}
-                </span>
+                <span className="omni-mono">{entry.projectId ?? entry.taskId ?? entry.agentRunId ?? entry.runId ?? 'session'} · {entry.action.replace(/_/g, ' ').toLowerCase()}</span>
                 <span>{entry.detail}</span>
                 <small>{entry.actorSessionId}</small>
               </li>
@@ -500,8 +657,10 @@ export default function App() {
       </section>
 
       <footer>
-        Sample scenarios only. Decisions are recorded for review and do not execute agent commands.
-        Session data is stored in this browser's local storage.
+        Workspace records are stored in this browser. Agent profiles are definitions only; no agent
+        execution provider, Figma context retrieval, or automated creative QA is currently connected.
+        MCP connections only discover tools; the Agent review tab retains sample proposals and does not
+        execute commands or MCP tools.
       </footer>
     </main>
   );

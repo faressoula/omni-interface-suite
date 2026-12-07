@@ -24,9 +24,13 @@ const record: TelemetryRecord = {
 };
 
 const workspace: WorkspaceSnapshot = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   activeSurface: 'mobile',
   records: [record],
+  projects: [],
+  tasks: [],
+  agents: [],
+  runs: [],
   audit: [],
 };
 
