@@ -1,7 +1,7 @@
 {
   "name": "omni-interface-suite",
   "version": "1.1.0",
-  "description": "Cross-platform design system aligning spatial layout variables with machine-model confidence states.",
+  "description": "Local demo for reviewing AI agent confidence, decisions, and portable handoffs.",
   "private": true,
   "type": "module",
   "scripts": {

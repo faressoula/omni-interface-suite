@@ -1,36 +1,32 @@
 # Omni Interface Suite
 
-**A Dual-Axis Design Token Engine and Cross-Surface State Machine for Supervising Probabilistic AI Agents.**
+Omni is a local demo for one task: helping an operator review an AI agent's proposed engineering action. It displays the proposal and confidence, adjusts review density to confidence, records a human approval or override, and packages review state for a manual handoff between desktop, tablet, and mobile surfaces.
 
-[![CI](https://github.com/faressoula/omni-interface-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/faressoula/omni-interface-suite/actions/workflows/ci.yml)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)
-![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)
-![W3C Design Tokens](https://img.shields.io/badge/Design_Tokens-W3C_Format-70AAB3)
+## Run it
 
----
+```sh
+npm install
+npm run dev
+```
 
-## The Problem
+Run the unit tests with `npm test` and create a production build with `npm run build`.
 
-Conventional responsive design systems adapt layout strictly as a function of **viewport width** (`desktop`, `tablet`, `mobile`) and render every card or action with uniform visual density. That model breaks down when humans supervise autonomous AI agents executing high-impact engineering tasks:
+## Try the demo
 
-1. **Uncalibrated Risk on High-Blast-Radius Actions:** When an agent proposes a destructive SQL migration or production canary promotion at low certainty (`62%`), a compact, uniform card hides edge-case telemetry and invites accidental one-click approval.
-2. **Cognitive Friction on Routine Triage:** Conversely, forcing heavy inspection controls onto routine, high-certainty actions (`96%` issue labeling) slows down batch review and creates alert fatigue.
-3. **Disconnected Cross-Device Handoffs:** Incident triage frequently begins on a phone or tablet and escalates to a multi-pane desktop workstation. Without synchronized state transitions and session locking, context resets across devices or creates conflicting operator edits.
+The sample queue includes a low-confidence production canary promotion, a high-confidence dependency update, and a medium-confidence database migration. Select a proposal to inspect its confidence, uncertainty note, proposed command, and impact scope.
 
----
+- Density is automatic: below 70% is expanded, 70–89% is balanced, and 90% or higher is compact. A human override stays balanced. The surface buttons preview responsive layouts; they do not represent connected devices.
+- A streaming proposal cannot be approved. A low-confidence approval is only accepted on the desktop surface after the operator types the exact impact scope. An override must be non-empty, differ from the agent proposal, and fit within 2,000 characters. Approval or override is final for that run.
+- Each run has a revision. A stale revision or a second decision against a completed run is rejected. Human actions preserve the agent's confidence score.
+- Review state and the complete ordered event history are saved in this browser profile's local storage. Reloading after review restores the saved state and records a session-resumed event. Use **Export audit** to download the full event list.
+- **Create handoff file** saves a handoff event and downloads the review snapshot. Transfer that JSON file (maximum 2 MB) to another device, select the intended preview surface there, and use **Import handoff**. Import checks the file format, queue, event-history continuation, pending target, and run revision before accepting it.
 
-## Architectural Solution: Dual-Axis Token & State Engine
+## What this demo does not do
 
-Omni Interface Suite decouples spatial layout from viewport width alone by introducing a second orthogonal axis—**Machine-Model Certainty & Inference State**—bound directly to W3C Design Tokens and a deterministic TypeScript state machine.
+- It does not connect to an AI model, execute commands, deploy software, or verify the real-world result of a proposal.
+- It has no server, accounts, authentication, remote database, live synchronization, or automatic device discovery. Cross-device handoff is a manual JSON file transfer, not a network connection.
+- Local storage is specific to a browser profile and can be cleared or run out of space. The application audit is an ordered, append-only event log during normal use, not a cryptographically tamper-proof compliance record.
+- Revision checks reject stale decisions processed against a newer saved state. Browser storage is not a distributed transaction system; simultaneous writes from separate tabs or devices are not a substitute for server-side concurrency control.
+- The sample confidence values are illustrative inputs, not calibrated model probabilities. The surface preview changes the interface layout but does not emulate native desktop, tablet, or mobile applications.
 
-| Axis 1: Surface Topology | Layout Architecture | Primary Use Case |
-| :--- | :--- | :--- |
-| **`desktop`** (`100%`) | 3-Pane Split (`Queue` • `Telemetry Inspector` • `Token & State Readout`) | Deep inspection, command patching, multi-agent orchestration |
-| **`tablet`** (`820px`) | 2-Pane Split (`Queue` • `Telemetry Inspector`) | Active incident review and mid-weight triage |
-| **`mobile`** (`390px`) | Single-Column Stack + Escalation Handoff Trigger | On-call triage and session lock escalation |
-
-| Axis 2: Density Mode | Trigger Condition | Spatial Behavior |
-| :--- | :--- | :--- |
-| **`compact`** | `confidence >= 0.90` & no active override | Tight padding, condensed metadata, streamlined approval |
-| **`balanced`** | `0.70 <= confidence < 0.90` or `human_override` | Standard spacing, visible blast-radius and latency metrics |
-| **`expanded`** | `confidence < 0.70` or `low_confidence` | Generous spacing, highlighted uncertainty rationale, explicit
+The tests cover decision guardrails, conflicting revisions, confidence validation, saved-session recovery, and rejected handoffs. They do not prove integration with an agent, backend, or physical device.

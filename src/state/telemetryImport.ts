@@ -74,6 +74,15 @@ export function parseTelemetryRecords(json: string): TelemetryRecord[] {
       throw new Error(`Record ${row}: "latencyMs" must be a non-negative number.`);
     }
 
+    const revisionValue = value.revision === undefined ? 0 : value.revision;
+    if (
+      typeof revisionValue !== 'number' ||
+      !Number.isInteger(revisionValue) ||
+      revisionValue < 0
+    ) {
+      throw new Error(`Record ${row}: "revision" must be a non-negative integer.`);
+    }
+
     const state = value.state;
     if (!isInferenceState(state)) {
       throw new Error(`Record ${row}: "state" is not a supported inference state.`);
@@ -107,6 +116,7 @@ export function parseTelemetryRecords(json: string): TelemetryRecord[] {
       state,
       activeSurface,
       lockedBySession,
+      revision: revisionValue,
       updatedAt,
     };
   });
