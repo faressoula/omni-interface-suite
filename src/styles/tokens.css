@@ -591,6 +591,7 @@ select:focus-visible {
 .creative-task,
 .creative-agent,
 .creative-run,
+.creative-mcp-server,
 .creative-context-item,
 .creative-change {
   display: grid;
@@ -731,6 +732,90 @@ select:focus-visible {
 
 .creative-connection-banner span {
   color: #e2d4b8;
+}
+
+.mcp-workspace {
+  align-items: start;
+}
+
+.creative-mcp-server .omni-section-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.creative-mcp-server .omni-section-heading > span,
+.mcp-server-url,
+.mcp-server-enabled {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.mcp-server-url,
+.mcp-server-enabled {
+  margin: 0;
+}
+
+.mcp-server-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.status-connected {
+  color: var(--accent);
+  background: #203735;
+}
+
+.status-error {
+  color: var(--danger);
+  background: #301f24;
+}
+
+.status-not_connected {
+  text-transform: none;
+}
+
+.mcp-tool-list {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.mcp-tool-list h4 {
+  margin: 0;
+}
+
+.mcp-tool-list ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.mcp-tool-list li {
+  display: grid;
+  gap: 4px;
+  padding: 9px;
+  background: #10151b;
+  border-radius: 7px;
+}
+
+.mcp-tool-list code {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.mcp-tool-list li span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .creative-run .omni-section-heading > div {

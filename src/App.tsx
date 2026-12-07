@@ -529,7 +529,7 @@ export default function App() {
         </button>
       </nav>
 
-      {activeView === 'production' && (
+      <div hidden={activeView !== 'production'}>
         <CreativeWorkspace
           workspace={workspace}
           disabled={Boolean(persistenceError)}
@@ -541,7 +541,7 @@ export default function App() {
           onRegisterAgent={handleRegisterAgent}
           onReviewRun={handleReviewRun}
         />
-      )}
+      </div>
 
       {activeView === 'review' && (
         <>
@@ -659,7 +659,8 @@ export default function App() {
       <footer>
         Workspace records are stored in this browser. Agent profiles are definitions only; no agent
         execution provider, Figma context retrieval, or automated creative QA is currently connected.
-        The Agent review tab retains the sample engineering proposals; their decisions do not execute commands.
+        MCP connections only discover tools; the Agent review tab retains sample proposals and does not
+        execute commands or MCP tools.
       </footer>
     </main>
   );

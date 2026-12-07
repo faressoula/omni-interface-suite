@@ -17,11 +17,14 @@ Run the unit tests with `npm test` and create a production build with `npm run b
 - **Production tasks:** write a brief and delivery constraints, then assign or reassign a task to a registered specialist profile. Task changes use revisions and are written to the workspace audit.
 - **Agent profiles:** register a role, specialty, and bounded instructions. Profiles are local definitions, not connected AI agents.
 - **Agent run foundation:** the state layer records provider IDs, trace IDs, captured project/task/agent inputs, ordered execution events, identifiable artifacts, and artifact-linked proposed changes. Completion is rejected without real provider references, execution records, artifacts, and proposed changes. Human approval or change requests are revision-checked and audited.
+- **MCP servers:** register HTTP-based MCP servers using Streamable HTTP or legacy SSE, enable/disable them, connect on demand, and inspect their live connection status and advertised tools. Omni performs initialization and `tools/list` only; it does not call any tools.
 - **Human review:** the Agent review view preserves the earlier confidence display, adaptive density, guarded approval, override, and handoff workflow. The sample engineering proposals are fixtures, not connected agent executions; their decisions do not run commands.
 - **Persistence:** workspace schema v2 is stored in this browser profile. Existing review-only schema v1 data is migrated when loaded. Workspace actions, review decisions, and resumed sessions share an ordered audit history.
+- **MCP registry persistence:** registered server URLs and enabled state are stored separately in this browser profile. Live status and tool lists are session-only and reset to Not connected after a reload.
 
-## Integrations not connected yet
+## Integrations and limitations
 
+- **MCP limits:** connections are browser-initiated and require a reachable endpoint with compatible CORS headers. Authentication configuration and stdio transport are not supported. Only tool discovery is implemented; there are no tool execution controls.
 - **Agent execution:** no provider adapter is configured. The UI does not start runs or fabricate progress, outputs, artifacts, or execution records. The run view clearly reports this and remains empty until provider-backed results are recorded.
 - **Figma:** a project can save a validated Figma design/file/board/prototype URL. Omni does not authenticate to Figma, fetch file contents, or modify designs yet. A reference URL is not represented as imported design context.
 - **Creative QA:** deterministic brand, typography, color, dimension, spelling, product-information, asset, and delivery checks are not implemented yet.
@@ -35,6 +38,6 @@ Run the unit tests with `npm test` and create a production build with `npm run b
 
 ## Data and limits
 
-Project context, tasks, profiles, runs, proposals, and audit history are stored in browser local storage. This is useful for a local workspace but is not shared across browsers or devices, is not encrypted by Omni, can be cleared or run out of space, and is not a tamper-proof compliance store. Figma URLs are references only. The project has no server, accounts, provider credentials, remote synchronization, or execution service.
+Project context, tasks, profiles, runs, proposals, and audit history are stored in browser local storage. MCP server URLs and enabled state use a separate local-storage registry. This data is not shared across browsers or devices, is not encrypted by Omni, can be cleared or run out of space, and is not a tamper-proof compliance store. Figma URLs are references only. Omni has no backend, accounts, provider credentials, remote synchronization, or execution service; MCP connections are browser-initiated.
 
-Tests cover state transitions, revision conflicts, input/context validation, run-result requirements, persistence migration, and existing review/handoff guardrails. They do not prove a live agent or Figma integration.
+Tests cover state transitions, revision conflicts, input/context validation, run-result requirements, persistence migration, MCP registry validation/persistence, and existing review/handoff guardrails. They do not prove a live agent or Figma integration.

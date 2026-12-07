@@ -8,6 +8,7 @@ import {
   ProjectContextKind,
   ProjectContextItem,
 } from '../state/productionWorkspace';
+import { McpServerManager } from './McpServerManager';
 
 type ProjectInput = Pick<CreativeProject, 'name' | 'description'>;
 type ContextInput = Pick<ProjectContextItem, 'kind' | 'title' | 'content' | 'sourceName'>;
@@ -31,13 +32,14 @@ interface CreativeWorkspaceProps {
   ) => boolean;
 }
 
-type WorkspaceTab = 'projects' | 'tasks' | 'agents' | 'runs';
+type WorkspaceTab = 'projects' | 'tasks' | 'agents' | 'runs' | 'mcp';
 
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'projects', label: 'Projects & context' },
   { id: 'tasks', label: 'Production tasks' },
   { id: 'agents', label: 'Agent profiles' },
   { id: 'runs', label: 'Agent runs' },
+  { id: 'mcp', label: 'MCP servers' },
 ];
 
 const CONTEXT_OPTIONS: Array<{ value: ProjectContextKind; label: string }> = [
@@ -429,6 +431,9 @@ export function CreativeWorkspace({
           )}
         </div>
       )}
+      <div hidden={tab !== 'mcp'}>
+        <McpServerManager />
+      </div>
     </section>
   );
 }
