@@ -754,8 +754,15 @@ select:focus-visible {
 }
 
 .mcp-server-url,
-.mcp-server-enabled {
+.mcp-server-enabled,
+.mcp-server-diagnostics {
   margin: 0;
+}
+
+.mcp-server-diagnostics {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .mcp-server-error {
