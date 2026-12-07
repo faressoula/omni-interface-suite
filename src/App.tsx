@@ -659,8 +659,8 @@ export default function App() {
       <footer>
         Workspace records are stored in this browser. Agent profiles are definitions only; no agent
         execution provider, Figma context retrieval, or automated creative QA is currently connected.
-        MCP connections only list tools and support protocol-level health checks; they do not execute
-        MCP tools. The Agent review tab retains sample proposals and does not execute commands.
+        MCP tools run only after an operator reviews and confirms each call. The Agent review tab
+        retains sample proposals and does not execute commands.
       </footer>
     </main>
   );

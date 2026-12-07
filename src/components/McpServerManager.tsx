@@ -12,15 +12,34 @@ import {
   MCP_CONNECTION_TIMEOUT_MS,
   MCP_MAX_CONNECTION_ATTEMPTS,
   MCP_REQUEST_TIMEOUT_MS,
+  MCP_TOOL_CALL_TIMEOUT_MS,
   McpConnectionFailure,
   retryMcpOperation,
 } from '../state/mcpConnection';
+import type { CreativeProject } from '../state/productionWorkspace';
+import {
+  assertMcpInvocationConfirmed,
+  finishMcpInvocation,
+  loadMcpInvocationHistory,
+  McpInvocation,
+  recoverInterruptedMcpInvocations,
+  saveMcpInvocationHistory,
+  startMcpInvocation,
+} from '../state/mcpInvocationHistory';
 
 type ConnectionStatus = 'not_connected' | 'connected' | 'error';
 
 interface ToolSummary {
   name: string;
   description?: string;
+  inputSchema: unknown;
+  annotations?: {
+    title?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    openWorldHint?: boolean;
+  };
+  execution?: { taskSupport?: 'optional' | 'required' | 'forbidden' };
 }
 
 interface ConnectionState {
@@ -46,8 +65,28 @@ interface InitialRegistry {
   error: string | null;
 }
 
-function createId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+interface InitialInvocationHistory {
+  invocations: McpInvocation[];
+  needsRecovery: boolean;
+  error: string | null;
+}
+
+interface InvocationReview {
+  serverId: string;
+  serverName: string;
+  projectId: string;
+  projectName: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  toolMetadata: string;
+}
+
+interface McpServerManagerProps {
+  projects: CreativeProject[];
+}
+
+function createId(prefix = 'mcp'): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function initialRegistry(): InitialRegistry {
@@ -61,8 +100,56 @@ function initialRegistry(): InitialRegistry {
   }
 }
 
+function initialInvocationHistory(): InitialInvocationHistory {
+  try {
+    const stored = loadMcpInvocationHistory(window.localStorage);
+    const needsRecovery = stored.some((invocation) => invocation.status === 'running');
+    return {
+      invocations: recoverInterruptedMcpInvocations(stored, new Date().toISOString()),
+      needsRecovery,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      invocations: [],
+      needsRecovery: false,
+      error: error instanceof Error ? error.message : 'Saved MCP invocation history could not be opened.',
+    };
+  }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The MCP server connection failed.';
+}
+
+function toolRequestError(error: unknown): string {
+  return error instanceof Error && error.message.trim()
+    ? error.message
+    : 'The MCP tool request failed.';
+}
+
+function formatJson(value: unknown): string {
+  return JSON.stringify(value, null, 2) ?? String(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requiredToolArguments(schema: unknown): string[] {
+  if (!isObject(schema) || !Array.isArray(schema.required)) return [];
+  return schema.required.filter((value): value is string => typeof value === 'string');
+}
+
+function toolErrorMessage(result: unknown): string {
+  if (isObject(result) && Array.isArray(result.content)) {
+    const messages = result.content.flatMap((item) =>
+      isObject(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : []
+    );
+    const message = messages.join('\n');
+    if (message.trim()) return message;
+  }
+  return 'The MCP server reported that the tool call failed.';
 }
 
 function abortError(): Error {
@@ -98,6 +185,26 @@ async function listAllTools(client: Client, signal: AbortSignal): Promise<ToolSu
       ...page.tools.map((tool) => ({
         name: tool.name,
         ...(tool.description ? { description: tool.description } : {}),
+        inputSchema: tool.inputSchema,
+        ...(tool.annotations
+          ? {
+              annotations: {
+                ...(tool.annotations.title ? { title: tool.annotations.title } : {}),
+                ...(typeof tool.annotations.readOnlyHint === 'boolean'
+                  ? { readOnlyHint: tool.annotations.readOnlyHint }
+                  : {}),
+                ...(typeof tool.annotations.destructiveHint === 'boolean'
+                  ? { destructiveHint: tool.annotations.destructiveHint }
+                  : {}),
+                ...(typeof tool.annotations.openWorldHint === 'boolean'
+                  ? { openWorldHint: tool.annotations.openWorldHint }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(tool.execution?.taskSupport
+          ? { execution: { taskSupport: tool.execution.taskSupport } }
+          : {}),
       }))
     );
     if (!page.nextCursor) return tools;
@@ -124,7 +231,7 @@ async function createClient(server: McpServerDefinition) {
   return { client, transport: new SSEClientTransport(url) };
 }
 
-export function McpServerManager() {
+export function McpServerManager({ projects }: McpServerManagerProps) {
   const [initial] = useState(initialRegistry);
   const [servers, setServers] = useState(initial.servers);
   const [registryError, setRegistryError] = useState<string | null>(initial.error);
@@ -135,8 +242,45 @@ export function McpServerManager() {
   const [serverName, setServerName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [transportType, setTransportType] = useState<McpTransportType>('streamable-http');
+  const [historyBoot] = useState(initialInvocationHistory);
+  const [invocations, setInvocations] = useState(historyBoot.invocations);
+  const [historyError, setHistoryError] = useState<string | null>(historyBoot.error);
+  const [historyReady, setHistoryReady] = useState(!historyBoot.needsRecovery && !historyBoot.error);
+  const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? '');
+  const [selectedServerId, setSelectedServerId] = useState('');
+  const [selectedToolName, setSelectedToolName] = useState('');
+  const [argumentsDraft, setArgumentsDraft] = useState('{}');
+  const [review, setReview] = useState<InvocationReview | null>(null);
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [invoking, setInvoking] = useState(false);
+  const [runnerError, setRunnerError] = useState<string | null>(null);
+  const [runnerNotice, setRunnerNotice] = useState<string | null>(null);
   const activeConnections = useRef(new Map<string, ActiveConnection>());
   const generations = useRef(new Map<string, number>());
+  const invocationInProgress = useRef(false);
+
+  useEffect(() => {
+    if (historyBoot.error) return;
+    try {
+      if (historyBoot.needsRecovery) {
+        saveMcpInvocationHistory(window.localStorage, historyBoot.invocations);
+      }
+      setHistoryReady(true);
+    } catch (error) {
+      setHistoryError(
+        error instanceof Error
+          ? `Interrupted calls were identified but recovery could not be saved: ${error.message}`
+          : 'Interrupted calls were identified but recovery could not be saved.'
+      );
+    }
+  }, [historyBoot]);
+
+  useEffect(() => {
+    if (!projects.some((project) => project.id === selectedProjectId)) {
+      setSelectedProjectId(projects[0]?.id ?? '');
+      setReview(null);
+    }
+  }, [projects, selectedProjectId]);
 
   const nextGeneration = (id: string): number => {
     const generation = (generations.current.get(id) ?? 0) + 1;
@@ -420,6 +564,202 @@ export function McpServerManager() {
     if (value === 'streamable-http' || value === 'sse') setTransportType(value);
   };
 
+  const connectedServers = servers.filter(
+    (server) =>
+      server.enabled &&
+      connectionStates[server.id]?.status === 'connected' &&
+      Boolean(activeConnections.current.get(server.id)?.client)
+  );
+  const selectedProject = projects.find((project) => project.id === selectedProjectId);
+  const selectedServer = connectedServers.find((server) => server.id === selectedServerId);
+  const selectedTool = selectedServer
+    ? connectionStates[selectedServer.id]?.tools.find((tool) => tool.name === selectedToolName)
+    : undefined;
+
+  const persistHistory = (next: McpInvocation[]): boolean => {
+    try {
+      saveMcpInvocationHistory(window.localStorage, next);
+      setInvocations(next);
+      setHistoryError(null);
+      return true;
+    } catch (error) {
+      setHistoryError(
+        error instanceof Error ? `MCP invocation history could not be saved: ${error.message}` : 'MCP invocation history could not be saved.'
+      );
+      return false;
+    }
+  };
+
+  const persistCompletedHistory = (next: McpInvocation[]): void => {
+    try {
+      saveMcpInvocationHistory(window.localStorage, next);
+      setInvocations(next);
+      setHistoryError(null);
+    } catch (error) {
+      setInvocations(next);
+      setHistoryError(
+        error instanceof Error
+          ? `The tool result is shown for this session but could not be saved: ${error.message}`
+          : 'The tool result is shown for this session but could not be saved.'
+      );
+    }
+  };
+
+  const reviewInvocation = () => {
+    setRunnerError(null);
+    setRunnerNotice(null);
+    if (!historyReady || historyError) {
+      setRunnerError('Invocation history must be available before tools can run.');
+      return;
+    }
+    if (!selectedProject || !selectedServer || !selectedTool) {
+      setRunnerError('Select a project, a connected server, and an available tool.');
+      return;
+    }
+    if (selectedTool.execution?.taskSupport === 'required') {
+      setRunnerError('This tool requires MCP task-based execution, which Omni does not support yet.');
+      return;
+    }
+    let parsedArguments: unknown;
+    try {
+      parsedArguments = JSON.parse(argumentsDraft);
+    } catch (error) {
+      setRunnerError(error instanceof Error ? `Arguments are not valid JSON: ${error.message}` : 'Arguments are not valid JSON.');
+      return;
+    }
+    if (!isObject(parsedArguments)) {
+      setRunnerError('Tool arguments must be a JSON object.');
+      return;
+    }
+    const missing = requiredToolArguments(selectedTool.inputSchema).filter(
+      (key) => !Object.prototype.hasOwnProperty.call(parsedArguments, key)
+    );
+    if (missing.length) {
+      setRunnerError(`Missing required argument${missing.length === 1 ? '' : 's'}: ${missing.join(', ')}.`);
+      return;
+    }
+    setReview({
+      serverId: selectedServer.id,
+      serverName: selectedServer.name,
+      projectId: selectedProject.id,
+      projectName: selectedProject.name,
+      toolName: selectedTool.name,
+      arguments: parsedArguments,
+      toolMetadata: formatJson({
+        inputSchema: selectedTool.inputSchema,
+        annotations: selectedTool.annotations,
+        execution: selectedTool.execution,
+      }),
+    });
+    setReviewAcknowledged(false);
+  };
+
+  const executeReviewedInvocation = async () => {
+    if (invoking || invocationInProgress.current) return;
+    try {
+      assertMcpInvocationConfirmed(Boolean(review), reviewAcknowledged);
+    } catch (error) {
+      setRunnerError(errorMessage(error));
+      return;
+    }
+    if (!review) return;
+    setRunnerError(null);
+    setRunnerNotice(null);
+    const active = activeConnections.current.get(review.serverId);
+    const server = servers.find((item) => item.id === review.serverId && item.enabled);
+    const project = projects.find((item) => item.id === review.projectId);
+    const tool = connectionStates[review.serverId]?.tools.find((item) => item.name === review.toolName);
+    if (
+      !active?.client ||
+      active.controller.signal.aborted ||
+      connectionStates[review.serverId]?.status !== 'connected' ||
+      !server ||
+      server.name !== review.serverName ||
+      !project ||
+      project.name !== review.projectName ||
+      !tool ||
+      formatJson({
+        inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
+        execution: tool.execution,
+      }) !== review.toolMetadata
+    ) {
+      setReview(null);
+      setRunnerError('The reviewed server, project, connection, or tool schema changed. Review the call again.');
+      return;
+    }
+    if (tool.execution?.taskSupport === 'required') {
+      setReview(null);
+      setRunnerError('This tool now requires unsupported MCP task-based execution.');
+      return;
+    }
+
+    invocationInProgress.current = true;
+    const id = createId('invocation');
+    const startedAt = new Date().toISOString();
+    let startedHistory: McpInvocation[];
+    try {
+      startedHistory = startMcpInvocation(invocations, {
+        id,
+        serverId: review.serverId,
+        serverName: review.serverName,
+        projectId: review.projectId,
+        projectName: review.projectName,
+        toolName: review.toolName,
+        arguments: review.arguments,
+        startedAt,
+      });
+    } catch (error) {
+      invocationInProgress.current = false;
+      setRunnerError(errorMessage(error));
+      return;
+    }
+    if (!persistHistory(startedHistory)) {
+      invocationInProgress.current = false;
+      setRunnerError('The call was not sent because its running record could not be saved.');
+      return;
+    }
+
+    setInvoking(true);
+    const requestStartedAt = performance.now();
+    try {
+      const result = await active.client.callTool(
+        { name: review.toolName, arguments: review.arguments },
+        undefined,
+        { timeout: MCP_TOOL_CALL_TIMEOUT_MS, signal: active.controller.signal }
+      );
+      const finishedAt = new Date().toISOString();
+      const failed = result.isError === true;
+      const resultError = failed ? toolErrorMessage(result) : null;
+      const completed = finishMcpInvocation(startedHistory, id, {
+        status: failed ? 'failed' : 'succeeded',
+        finishedAt,
+        durationMs: Math.max(0, Math.round(performance.now() - requestStartedAt)),
+        response: result,
+        error: resultError,
+      });
+      persistCompletedHistory(completed);
+      if (failed) setRunnerError(`The MCP server reported a tool error: ${resultError}`);
+      else setRunnerNotice('Tool response received and recorded in invocation history.');
+    } catch (error) {
+      const requestError = toolRequestError(error);
+      const completed = finishMcpInvocation(startedHistory, id, {
+        status: 'failed',
+        finishedAt: new Date().toISOString(),
+        durationMs: Math.max(0, Math.round(performance.now() - requestStartedAt)),
+        response: null,
+        error: requestError,
+      });
+      persistCompletedHistory(completed);
+      setRunnerError(`Tool request failed: ${requestError}`);
+    } finally {
+      invocationInProgress.current = false;
+      setInvoking(false);
+      setReview(null);
+      setReviewAcknowledged(false);
+    }
+  };
+
   useEffect(
     () => () => {
       for (const id of generations.current.keys()) {
@@ -558,6 +898,9 @@ export function McpServerManager() {
                             <li key={tool.name}>
                               <code>{tool.name}</code>
                               {tool.description && <span>{tool.description}</span>}
+                              {tool.execution?.taskSupport === 'required' && (
+                                <span>Requires task-based execution; unavailable in this runner.</span>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -572,10 +915,11 @@ export function McpServerManager() {
         <div className="creative-connection-banner">
           <strong>Connection scope</strong>
           <span>
-            Omni initializes the server, lists its tools, and can send an explicit ping; it does not
-            execute tools. Transient network and server errors are retried up to three times. No
-            authentication settings are configured; the server must be reachable from this browser and
-            allow cross-origin requests (CORS).
+            Omni initializes the server, lists its tools, and can send an explicit ping. Tool calls
+            require a separate review and confirmation, are not automatically retried, and are saved
+            with their project and response. Transient connection errors are retried up to three times.
+            No authentication settings are configured; the server must be reachable from this browser
+            and allow cross-origin requests (CORS).
           </span>
         </div>
       </div>
@@ -622,6 +966,211 @@ export function McpServerManager() {
             connection attempt is bounded to 45 seconds; individual MCP requests time out after 12 seconds.
           </p>
         </form>
+      </div>
+      <div className="creative-panel mcp-runner">
+        <div className="omni-section-heading">
+          <div>
+            <h3>MCP tool runner</h3>
+            <p>Select a project and connected server, inspect the schema, then review and confirm each call.</p>
+          </div>
+        </div>
+        {historyError && <div className="omni-alert" role="alert">{historyError}</div>}
+        {!projects.length ? (
+          <p className="omni-empty">Create a project before running MCP tools.</p>
+        ) : (
+          <div className="creative-form">
+            <label className="omni-field">
+              Project
+              <select
+                value={selectedProjectId}
+                onChange={(event) => {
+                  setSelectedProjectId(event.target.value);
+                  setReview(null);
+                  setRunnerError(null);
+                }}
+              >
+                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+            </label>
+            <label className="omni-field">
+              Connected server
+              <select
+                value={selectedServerId}
+                onChange={(event) => {
+                  setSelectedServerId(event.target.value);
+                  setSelectedToolName('');
+                  setReview(null);
+                  setRunnerError(null);
+                }}
+              >
+                <option value="">Select a connected server</option>
+                {connectedServers.map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}
+              </select>
+            </label>
+            <label className="omni-field">
+              Tool
+              <select
+                value={selectedToolName}
+                onChange={(event) => {
+                  setSelectedToolName(event.target.value);
+                  setReview(null);
+                  setRunnerError(null);
+                }}
+                disabled={!selectedServer}
+              >
+                <option value="">Select a tool</option>
+                {(selectedServer ? connectionStates[selectedServer.id]?.tools ?? [] : []).map((tool) => (
+                  <option
+                    key={tool.name}
+                    value={tool.name}
+                    disabled={tool.execution?.taskSupport === 'required'}
+                  >
+                    {tool.name}{tool.execution?.taskSupport === 'required' ? ' (task execution unsupported)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedTool && (
+              <>
+                {selectedTool.description && <p className="mcp-runner-description">{selectedTool.description}</p>}
+                <details className="mcp-schema">
+                  <summary>Input schema {requiredToolArguments(selectedTool.inputSchema).length > 0
+                    ? `(required: ${requiredToolArguments(selectedTool.inputSchema).join(', ')})`
+                    : '(no required fields declared)'}</summary>
+                  <pre>{formatJson(selectedTool.inputSchema)}</pre>
+                </details>
+                <label className="omni-field">
+                  Arguments (JSON object)
+                  <textarea
+                    value={argumentsDraft}
+                    onChange={(event) => {
+                      setArgumentsDraft(event.target.value);
+                      setReview(null);
+                      setRunnerError(null);
+                    }}
+                    rows={8}
+                    spellCheck={false}
+                    disabled={invoking}
+                  />
+                </label>
+              </>
+            )}
+            {selectedTool?.annotations && (
+              <p className="mcp-runner-hints">
+                Server hints: {selectedTool.annotations.readOnlyHint === true
+                  ? 'declared read-only'
+                  : 'not declared read-only'}
+                {selectedTool.annotations.destructiveHint === true && ' · marked potentially destructive'}
+                {selectedTool.annotations.openWorldHint === true && ' · may affect external systems'}
+                {' · hints are supplied by the server and are not guarantees'}
+              </p>
+            )}
+            <p className="creative-connection-note">
+              Input JSON and required top-level fields are checked before review. The MCP server remains
+              responsible for its full schema validation. Calls time out after {MCP_TOOL_CALL_TIMEOUT_MS / 1000}
+              {' '}seconds and are never automatically retried. A timeout does not prove that the server stopped
+              or rolled back its action.
+            </p>
+            {runnerError && <p className="mcp-server-error" role="alert">{runnerError}</p>}
+            {runnerNotice && <p className="mcp-runner-notice" role="status">{runnerNotice}</p>}
+            {!review ? (
+              <button
+                type="button"
+                onClick={reviewInvocation}
+                disabled={!historyReady || Boolean(historyError) || invoking || !selectedTool || !selectedProject}
+              >
+                Review invocation
+              </button>
+            ) : (
+              <div className="mcp-invocation-review">
+                <h4>Review before execution</h4>
+                <dl>
+                  <dt>Project</dt><dd>{review.projectName}</dd>
+                  <dt>Server</dt><dd>{review.serverName}</dd>
+                  <dt>Tool</dt><dd><code>{review.toolName}</code></dd>
+                </dl>
+                <pre>{formatJson(review.arguments)}</pre>
+                {selectedTool?.annotations?.readOnlyHint !== true && (
+                  <div className="creative-connection-banner">
+                    <strong>External effects are possible</strong>
+                    <span>This server has not declared the tool read-only. Review the arguments and trust the server before continuing.</span>
+                  </div>
+                )}
+                <label className="mcp-confirmation">
+                  <input
+                    type="checkbox"
+                    checked={reviewAcknowledged}
+                    onChange={(event) => setReviewAcknowledged(event.target.checked)}
+                    disabled={invoking}
+                  />
+                  I reviewed the project, tool, and exact arguments above.
+                </label>
+                <div className="omni-button-row">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReview(null);
+                      setReviewAcknowledged(false);
+                    }}
+                    disabled={invoking}
+                  >
+                    Edit call
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void executeReviewedInvocation()}
+                    disabled={!reviewAcknowledged || invoking || !historyReady || Boolean(historyError)}
+                  >
+                    {invoking ? 'Running tool…' : 'Confirm & run tool'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="creative-panel mcp-invocation-history">
+        <div className="omni-section-heading">
+          <div>
+            <h3>Invocation history</h3>
+            <p>Persisted records include the server, project, arguments, actual response or error, and duration.</p>
+          </div>
+          <span>{invocations.length}</span>
+        </div>
+        {invocations.length === 0 ? (
+          <p className="omni-empty">No MCP tool calls have been recorded.</p>
+        ) : (
+          <div className="creative-list">
+            {[...invocations].reverse().map((invocation) => (
+              <article className="mcp-invocation-record" key={invocation.id}>
+                <div className="omni-section-heading">
+                  <div>
+                    <strong><code>{invocation.toolName}</code></strong>
+                    <span className={`creative-status status-${invocation.status}`}>{invocation.status}</span>
+                  </div>
+                  <span>{invocation.durationMs === null ? 'duration unavailable' : `${invocation.durationMs} ms`}</span>
+                </div>
+                <p>{invocation.projectName} · {invocation.serverName}</p>
+                <p className="mcp-server-diagnostics">
+                  Started {new Date(invocation.startedAt).toLocaleString()}
+                  {invocation.finishedAt && ` · finished ${new Date(invocation.finishedAt).toLocaleString()}`}
+                </p>
+                {invocation.error && <p className="mcp-server-error">{invocation.error}</p>}
+                <details>
+                  <summary>Arguments</summary>
+                  <pre>{formatJson(invocation.arguments)}</pre>
+                </details>
+                {invocation.response !== null && (
+                  <details>
+                    <summary>Actual response</summary>
+                    <pre>{formatJson(invocation.response)}</pre>
+                  </details>
+                )}
+                <small>Server ID: {invocation.serverId} · Project ID: {invocation.projectId} · Invocation ID: {invocation.id}</small>
+              </article>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );
